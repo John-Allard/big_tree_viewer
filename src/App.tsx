@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from "react";
 import { gzip, gunzip, strFromU8, strToU8 } from "fflate";
-import { ChevronLeft, ChevronRight, Maximize, Minimize } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Maximize, Minimize } from "lucide-react";
 import CladeRibbonControls from "./components/CladeRibbonControls";
 import { buildMetadataCladeRibbons, normalizeCustomCladeRibbons, remapCladeRibbonsForTree, type CustomCladeRibbon } from "./lib/customCladeRibbons";
 import TreeCanvas from "./components/TreeCanvas";
 import TreeComparisonCanvas, { type TreeComparisonCameraState } from "./components/TreeComparisonCanvas";
 import TreeStatisticsView from "./components/TreeStatisticsView";
 import { computeGenusBlocks, computeOrderedLeaves } from "./components/treeCanvasCache";
-import { isTimeStripeStyle, type NodeErrorBarStyle, type TaxonomyOverlayStyle, type TaxonomyRankDisplayMode, type TimeStripeStyle } from "./components/treeCanvasTypes";
+import { FAN_EDGE_SCALE_MAX_DEGREES, isTimeStripeStyle, type NodeErrorBarStyle, type TaxonomyOverlayStyle, type TaxonomyRankDisplayMode, type TimeStripeStyle } from "./components/treeCanvasTypes";
 import { extractGenusToken, serializeSubtreeToNewick } from "./components/treeCanvasUtils";
 import { computeTreeStatistics } from "./lib/treeStatistics";
 import { buildMetadataTipTableLegend, metadataLegendPosition as normalizeMetadataLegendPosition, normalizeMetadataLegendComponents, normalizeMetadataLegendPlacement, type MetadataLegendComponents, type MetadataLegendPlacement, type MetadataLegendPosition, type MetadataLegendSection } from "./lib/metadataLegend";
@@ -556,8 +556,15 @@ function fileLooksLikeSession(file: File): boolean {
   return /\.(btvsession|json)$/i.test(file.name) || file.type === "application/json";
 }
 
-function restoreRotationDegrees(value: number): number {
-  return Number.isFinite(value) && Math.abs(value) >= 1e-9 ? value : 0;
+function restoreRotationDegrees(value: number, treeLabel?: string): number {
+  if (!Number.isFinite(value)) return 0;
+  const rounded = Number(value.toFixed(3)) || 0;
+  if (treeLabel === "shared subtree" && Math.abs(value) <= Math.PI && Math.abs(rounded - value) > 1e-9) {
+    // Old subtree exports wrote the integer-degree slider's radians into a degrees field.
+    const asDegrees = value * 180 / Math.PI;
+    if (Math.abs(asDegrees - Math.round(asDegrees)) < 1e-9) return 0;
+  }
+  return rounded;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -1215,7 +1222,7 @@ const TUTORIAL_STEPS: Array<{
     id: "visual",
     target: "visual",
     title: "Style the figure",
-    body: "Visual Options controls tip and internal labels, bootstrap support, node heights and intervals, time stripes, branch thickness, and export styling. Gear buttons open detailed controls for typography, precision, spacing, line weights, and taxonomy ribbons.",
+    body: "Visual Options controls tip and internal labels, bootstrap support, node heights and intervals, time stripes, branch thickness, and export styling. Genus/group labels mark neighboring tips with the same opening identifier, such as a genus, strain, or gene family. Gear buttons open detailed display settings.",
   },
   {
     id: "taxonomy",
@@ -1464,6 +1471,7 @@ function LabelStyleSection({
     value: FontFamilyKey | PolarLabelOrientation | TipLabelOverflowMode | number | boolean,
   ) => void;
 }): ReactNode {
+  const sectionLabel = LABEL_STYLE_CLASS_LABELS[labelClass];
   const isTaxonomy = labelClass === "taxonomy";
   const isScale = labelClass === "scale";
   const supportsAxisOffsets = labelClass === "internalNode"
@@ -1477,21 +1485,21 @@ function LabelStyleSection({
         className="label-style-gear"
         aria-expanded={disabled ? false : isOpen}
         aria-haspopup="dialog"
-        aria-label={`${LABEL_STYLE_CLASS_LABELS[labelClass]} settings`}
-        title={disabled && disabledReason ? `${LABEL_STYLE_CLASS_LABELS[labelClass]} settings unavailable: ${disabledReason}` : `${LABEL_STYLE_CLASS_LABELS[labelClass]} settings`}
+        aria-label={`${sectionLabel} settings`}
+        title={disabled && disabledReason ? `${sectionLabel} settings unavailable: ${disabledReason}` : `${sectionLabel} settings`}
         onClick={onToggle}
         disabled={disabled}
       >
         <span aria-hidden="true">⚙</span>
       </button>
       {disabled || !isOpen ? null : (
-        <div className="label-style-popover" role="dialog" aria-label={`${LABEL_STYLE_CLASS_LABELS[labelClass]} settings`}>
+        <div className="label-style-popover" role="dialog" aria-label={`${sectionLabel} settings`}>
           <div className="label-style-popover-header">
-            <strong>{LABEL_STYLE_CLASS_LABELS[labelClass]}</strong>
+            <strong>{sectionLabel}</strong>
             <button
               type="button"
               className="label-style-popover-close"
-              aria-label={`Close ${LABEL_STYLE_CLASS_LABELS[labelClass]} settings`}
+              aria-label={`Close ${sectionLabel} settings`}
               onClick={onToggle}
             >
               ×
@@ -1923,7 +1931,7 @@ function searchResultLabel(result: SearchResult): string {
     return `${result.rank ?? "taxonomy"}: ${result.displayName}`;
   }
   if (result.kind === "genus") {
-    return `genus: ${result.displayName}`;
+    return `genus/group: ${result.displayName}`;
   }
   return `match: ${result.displayName}`;
 }
@@ -2601,7 +2609,11 @@ export default function App() {
     };
   }, [order, taxonomyCollapseActiveRank, taxonomyMap, tree]);
   const viewTree = collapsedTaxonomyView?.tree ?? tree;
+  const tipGroupLabelsDisabledReason = comparisonEnabled && comparisonTree
+    ? "Tip group ribbons are not shown in comparison mode."
+    : taxonomyEnabled ? "Turn off taxonomy overlays to show genus/group labels." : undefined;
   const cladogramActive = showCladogram && viewMode !== "spiral" && !(comparisonEnabled && comparisonTree);
+  const fanEdgeScaleOnly = viewMode === "fan" || radialAngularSpanDegrees <= FAN_EDGE_SCALE_MAX_DEGREES;
   const geologicPeriodsAvailable = !!viewTree?.isUltrametric && viewTree.rootAge > 0
     && !(viewMode === "rectangular" && timeAxisScale === "linear"
       && figureStyles.scale.calendarAxis === true && Number.isFinite(figureStyles.scale.calendarRootYear));
@@ -4915,7 +4927,7 @@ export default function App() {
     viewMode,
     order,
     zoomAxisMode,
-    circularRotationDegrees,
+    circularRotationDegrees: restoreRotationDegrees(circularRotationDegrees),
     radialAngularSpanDegrees,
     radialCenterOpeningRatio,
     spiralTurns,
@@ -5128,7 +5140,7 @@ export default function App() {
     zoomAxisMode,
   ]);
 
-  const applySessionSettings = useCallback((settings: BigTreeViewerSessionSettings, comparison = false): void => {
+  const applySessionSettings = useCallback((settings: BigTreeViewerSessionSettings, comparison = false, treeLabel?: string): void => {
     setCustomCladeRibbons(normalizeCustomCladeRibbons(settings.customCladeRibbons));
     if (settings.viewMode === "rectangular" || settings.viewMode === "circular" || settings.viewMode === "fan" || settings.viewMode === "spiral") {
       setViewMode(settings.viewMode);
@@ -5139,7 +5151,7 @@ export default function App() {
     if (settings.zoomAxisMode === "both" || settings.zoomAxisMode === "x" || settings.zoomAxisMode === "y") {
       setZoomAxisMode(settings.zoomAxisMode);
     }
-    setCircularRotationDegrees(restoreRotationDegrees(settings.circularRotationDegrees));
+    setCircularRotationDegrees(restoreRotationDegrees(settings.circularRotationDegrees, treeLabel));
     setRadialAngularSpanDegrees(
       typeof settings.radialAngularSpanDegrees === "number" && Number.isFinite(settings.radialAngularSpanDegrees)
         ? Math.max(MIN_RADIAL_ANGULAR_SPAN_DEGREES, Math.min(MAX_RADIAL_ANGULAR_SPAN_DEGREES, settings.radialAngularSpanDegrees))
@@ -5810,7 +5822,7 @@ export default function App() {
     } else {
       clearMetadata();
     }
-    applySessionSettings(session.settings, Boolean(session.comparison?.enabled && session.comparison.newick));
+    applySessionSettings(session.settings, Boolean(session.comparison?.enabled && session.comparison.newick), session.tree?.label);
     setHideDownloadNewick(session.controls?.hideDownloadNewick === true);
     if (session.tree?.newick) {
       setSessionStatus(`Parsing tree from ${label}...`);
@@ -5959,7 +5971,7 @@ export default function App() {
           customCladeRibbons: tree && session.tree?.signature === treeSignature
             ? session.settings.customCladeRibbons
             : customCladeRibbons,
-        }, Boolean(session.comparison?.enabled && session.comparison.newick));
+        }, Boolean(session.comparison?.enabled && session.comparison.newick), session.tree?.label);
       }
       if (mode === "settings" && tree && session.tree?.signature && session.tree.signature === treeSignature && session.canvas) {
         setSessionRestoreState(session.canvas);
@@ -8476,13 +8488,19 @@ export default function App() {
               <h1>Big Tree Viewer</h1>
             </div>
             {!window.bigTreeViewerDesktop ? (
-              <p>by <a className="panel-author-link" href="http://allardjb.com/" target="_blank" rel="noopener noreferrer">John B. Allard</a></p>
-            ) : null}
-            {!window.bigTreeViewerDesktop ? (
-              <p className="panel-title-description">
-                {HOME_DESCRIPTION}{" "}
-                <a className="panel-title-link" href={`${import.meta.env.BASE_URL}#about`}>Learn more</a>
-              </p>
+              <>
+                <p>by <a className="panel-author-link" href="http://allardjb.com/" target="_blank" rel="noopener noreferrer">John B. Allard</a></p>
+                <p className="panel-title-description">
+                  {HOME_DESCRIPTION}{" "}
+                  <span className="panel-title-links">
+                    <a className="panel-title-link" href={`${import.meta.env.BASE_URL}#about`}>Learn More</a>
+                    <span className="panel-title-link-separator" aria-hidden="true">|</span>
+                    <a className="panel-title-link" href="https://arxiv.org/abs/2611.30920" target="_blank" rel="noopener noreferrer">
+                      Preprint <ExternalLink aria-hidden="true" />
+                    </a>
+                  </span>
+                </p>
+              </>
             ) : null}
           </div>
         </div>
@@ -9016,15 +9034,15 @@ export default function App() {
               </div>
             </div>
             <div className="visual-option-row">
-              <label className="visual-option-checkbox" title={disabledControlTitle(comparisonEnabled && comparisonTree ? "Genus ribbons are not shown in comparison mode." : taxonomyEnabled ? "Turn off taxonomy overlays to show genus labels." : undefined)}>
+              <label className="visual-option-checkbox" title={disabledControlTitle(tipGroupLabelsDisabledReason) ?? "Add labeled ribbons for neighboring tips that share the same first word in their labels, such as a genus, gene family, or other identifier."}>
                 <input
                   type="checkbox"
                   checked={showGenusLabels}
                   onChange={(event) => setShowGenusLabels(event.target.checked)}
                   disabled={comparisonEnabled && Boolean(comparisonTree) || taxonomyEnabled}
-                  title={disabledControlTitle(comparisonEnabled && comparisonTree ? "Genus ribbons are not shown in comparison mode." : taxonomyEnabled ? "Turn off taxonomy overlays to show genus labels." : undefined)}
+                  title={disabledControlTitle(tipGroupLabelsDisabledReason)}
                 />
-                Show genus labels
+                Show genus/group labels
               </label>
               <div className="visual-option-actions">
                 <LabelStyleSection
@@ -9033,7 +9051,7 @@ export default function App() {
                   viewMode={viewMode}
                   isOpen={activeLabelStylePopover === "genus"}
                   disabled={comparisonEnabled && Boolean(comparisonTree) || taxonomyEnabled || !showGenusLabels}
-                  disabledReason={comparisonEnabled && comparisonTree ? "Genus ribbons are not shown in comparison mode." : taxonomyEnabled ? "Turn off taxonomy overlays to edit genus labels." : "Enable genus labels first."}
+                  disabledReason={tipGroupLabelsDisabledReason ?? "Enable genus/group labels first."}
                   onToggle={() => setActiveLabelStylePopover((current) => current === "genus" ? null : "genus")}
                   onUpdate={updateFigureStyle}
                 />
@@ -9639,10 +9657,13 @@ export default function App() {
                       <div className="figure-style-value">{effectiveCircularCenterScaleAngleDegrees.toFixed(0)} deg</div>
                       </> : null}
                       </> : null}
-                      {viewMode === "circular" || viewMode === "fan" ? <label className="label-style-inline-toggle" title="Draw an internal radial scale bar in any radial configuration. Opening-edge and viewport-edge scale bars appear automatically, independently of this setting.">
+                      {viewMode === "circular" || viewMode === "fan" ? <label className="label-style-inline-toggle internal-radial-scale-toggle" title={fanEdgeScaleOnly
+                        ? "At 270 degrees or less, the scale uses the fan edge or viewport."
+                        : "Prefer an internal radial scale while its center is visible. Otherwise use the automatic scale placement."}>
                         <input
                           type="checkbox"
                           checked={showCircularCenterRadialScaleBar}
+                          disabled={fanEdgeScaleOnly}
                           onChange={(event) => setShowCircularCenterRadialScaleBar(event.target.checked)}
                         />
                         Show internal circular radial scale bar
@@ -9668,6 +9689,11 @@ export default function App() {
                           </label>
                           {timeStripeStyle === "geologic-periods" ? (
                             <>
+                              <label className="label-style-inline-toggle" title="Show names on geologic bands without changing their colors or the numeric scale.">
+                                <input type="checkbox" checked={figureStyles.scale.showGeologicPeriodLabels !== false}
+                                  onChange={event => updateFigureStyle("scale", "showGeologicPeriodLabels", event.target.checked)} />
+                                Show geologic period labels
+                              </label>
                               <label title="Adjust the colored bands without changing their labels or the numeric scale.">
                                 Band opacity
                                 <input
@@ -9691,17 +9717,17 @@ export default function App() {
                                     </li>
                                   ))}
                                 </ul>
-                                <div className="figure-style-value">
-                                  <a href="https://stratigraphy.org/chart/" target="_blank" rel="noreferrer">ICS chart 2026/06</a>
-                                  {" · "}<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
-                                </div>
-                                {geologicReminderDismissed && geologicPeriodsAvailable ? (
-                                  <button type="button" className="text-link-button" onClick={() => {
-                                    setGeologicReminderDismissed(false);
-                                    setGeologicCaptionVisible(true);
-                                  }}>Show attribution reminder</button>
-                                ) : null}
                               </details>
+                              <div className="figure-style-value">
+                                <a href="https://stratigraphy.org/chart/" target="_blank" rel="noreferrer">ICS chart 2026/06</a>
+                                {" · "}<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
+                              </div>
+                              {geologicReminderDismissed && geologicPeriodsAvailable ? (
+                                <button type="button" className="text-link-button" onClick={() => {
+                                  setGeologicReminderDismissed(false);
+                                  setGeologicCaptionVisible(true);
+                                }}>Show attribution reminder</button>
+                              ) : null}
                             </>
                           ) : null}
                           {timeStripeStyle === "dashed" ? (
@@ -10943,7 +10969,7 @@ export default function App() {
               <input
                 type="search"
                 value={searchQuery}
-                placeholder="Search tip, node, genus, or taxonomy names"
+                placeholder="Search tip, node, group, or taxonomy names"
                 disabled={!tree}
                 onChange={(event) => {
                   setSearchQuery(event.target.value);

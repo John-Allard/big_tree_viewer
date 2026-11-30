@@ -716,8 +716,8 @@ test("time stripe settings live inside the scale settings", async ({ page }) => 
   await waitForViewer(page);
 
   await page.getByRole("button", { name: "Visual Options" }).click();
-  await page.getByRole("button", { name: "Scale labels settings" }).click();
-  await expect(page.getByRole("dialog", { name: "Scale labels settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Scale bars settings" }).click();
+  await expect(page.getByRole("dialog", { name: "Scale bars settings" })).toBeVisible();
   await expect(page.getByLabel("Show time stripes", { exact: true })).toBeVisible();
   await expect(page.getByText("Stripe style")).toBeVisible();
 });
@@ -1400,7 +1400,7 @@ test("scale labels support MYA, custom units, and unitless values", async ({ pag
   await loadTreeFromPaste(page, "((A:500,B:500):500,(C:500,D:500):500)Root;");
 
   await page.getByRole("button", { name: /Visual Options/ }).click();
-  await page.getByRole("button", { name: "Scale labels settings" }).click();
+  await page.getByRole("button", { name: "Scale bars settings" }).click();
   await expect(page.getByLabel("Show MYA")).toBeChecked();
   await page.getByLabel("Show MYA").uncheck();
   await expect(page.getByLabel("Time unit")).toBeVisible();
@@ -1617,14 +1617,21 @@ test("circular fit keeps genus labels inside the viewport without taxonomy ribbo
   await waitForViewer(page);
 
   for (const rotation of [0, 90]) {
-    const bounds = await page.evaluate(async (degrees) => {
+    await page.evaluate((degrees) => {
       const app = window.__BIG_TREE_VIEWER_APP_TEST__;
       app?.setTaxonomyEnabled(false);
       app?.setShowGenusLabels(true);
       app?.setViewMode("circular");
       app?.setCircularRotationDegreesForTest(degrees);
-      app?.requestFit();
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    }, rotation);
+    await page.waitForFunction(degrees => {
+      const state = window.__BIG_TREE_VIEWER_APP_TEST__?.getState();
+      const camera = window.__BIG_TREE_VIEWER_CANVAS_TEST__?.getCamera();
+      return state?.viewMode === "circular" && state.showGenusLabels && !state.taxonomyEnabled
+        && camera?.kind === "circular" && Math.abs(Number(camera.rotation) - degrees * Math.PI / 180) < 1e-6;
+    }, rotation);
+    await page.getByRole("button", { name: "Fit View", exact: true }).click();
+    const bounds = await page.evaluate(() => {
 
       const svgMarkup = window.__BIG_TREE_VIEWER_CANVAS_TEST__?.buildCurrentSvgForTest() ?? "";
       const host = document.createElement("div");
@@ -1651,7 +1658,7 @@ test("circular fit keeps genus labels inside the viewport without taxonomy ribbo
       };
       host.remove();
       return result;
-    }, rotation);
+    });
 
     expect(bounds.labelCount).toBeGreaterThan(5);
     expect(bounds.minLeft).toBeGreaterThanOrEqual(8);
@@ -1690,7 +1697,7 @@ test("radial center scale labels shrink to avoid dense tick overlap", async ({ p
   await loadTreeFromPaste(page, "((A:500,B:500):500,(C:500,D:500):500)Root;");
 
   await page.getByRole("button", { name: /Visual Options/ }).click();
-  await page.getByRole("button", { name: "Scale labels settings" }).click();
+  await page.getByRole("button", { name: "Scale bars settings" }).click();
   await page.getByLabel("Tick interval").fill("25");
   const result = await page.evaluate(async () => {
     const app = window.__BIG_TREE_VIEWER_APP_TEST__;
@@ -1732,21 +1739,19 @@ test("rectangular scale can extend to the next tick and include zero", async ({ 
   await waitForViewer(page);
   await loadTreeFromPaste(page, "((A:275,B:275):275,(C:275,D:275):275)Root;");
 
-  const svg = await page.evaluate(async () => {
+  await page.evaluate(() => {
     window.__BIG_TREE_VIEWER_APP_TEST__?.setViewMode("rectangular");
     window.__BIG_TREE_VIEWER_APP_TEST__?.setShowIntermediateScaleTicks(false);
     window.__BIG_TREE_VIEWER_APP_TEST__?.setScaleTickIntervalInput("200");
     window.__BIG_TREE_VIEWER_APP_TEST__?.setExtendRectScaleToTick(true);
     window.__BIG_TREE_VIEWER_APP_TEST__?.setShowScaleZeroTick(true);
     window.__BIG_TREE_VIEWER_APP_TEST__?.requestFit();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    return window.__BIG_TREE_VIEWER_CANVAS_TEST__?.buildCurrentSvgForTest() ?? "";
   });
 
-  expect(svg).toContain(">0 mya<");
-  expect(svg).toContain(">200 mya<");
-  expect(svg).toContain(">400 mya<");
-  expect(svg).toContain(">600 mya<");
+  await expect.poll(() => page.evaluate(() => {
+    const svg = window.__BIG_TREE_VIEWER_CANVAS_TEST__?.buildCurrentSvgForTest() ?? "";
+    return [0, 200, 400, 600].filter(age => svg.includes(`>${age} mya<`));
+  })).toEqual([0, 200, 400, 600]);
 });
 
 test("BEAST or MrBayes-style interval annotations render node error bars", async ({ page }) => {
@@ -1927,12 +1932,12 @@ test("visual options only mark hidden label sections when they are actually disa
   await page.getByRole("button", { name: "Visual Options" }).click();
   const taxonomyWasEnabled = await page.getByLabel("Show taxonomy overlays").isChecked();
   await page.getByLabel("Show tip labels").uncheck();
-  if (await page.getByLabel("Show genus labels").isEnabled()) {
-    await page.getByLabel("Show genus labels").uncheck();
+  if (await page.getByLabel("Show genus/group labels").isEnabled()) {
+    await page.getByLabel("Show genus/group labels").uncheck();
   }
   await page.getByLabel("Show internal node labels").check();
   await page.getByLabel("Show node height labels").check();
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   await page.getByLabel("Show time stripes").uncheck();
   await page.getByRole("heading", { name: "Big Tree Viewer", exact: true }).click();
   await page.getByLabel("Show scale bars").uncheck();
@@ -1946,13 +1951,13 @@ test("visual options only mark hidden label sections when they are actually disa
   await page.getByRole("button", { name: "Reset Defaults" }).click();
 
   await expect(page.getByLabel("Show tip labels")).toBeChecked();
-  expect(await page.getByLabel("Show genus labels").isChecked()).toBe(!taxonomyWasEnabled);
+  expect(await page.getByLabel("Show genus/group labels").isChecked()).toBe(!taxonomyWasEnabled);
   await expect(page.getByLabel("Show internal node labels")).not.toBeChecked();
   await expect(page.getByLabel("Show bootstrap labels")).not.toBeChecked();
   await expect(page.getByLabel("Show node height labels")).not.toBeChecked();
   await expect(page.getByLabel("Show cladogram")).not.toBeChecked();
   await expect(page.getByLabel("Show scale bars")).toBeChecked();
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   await expect(page.getByLabel("Show time stripes")).toBeChecked();
   await page.getByRole("heading", { name: "Big Tree Viewer", exact: true }).click();
   expect(await page.getByLabel("Show taxonomy overlays").isChecked()).toBe(taxonomyWasEnabled);

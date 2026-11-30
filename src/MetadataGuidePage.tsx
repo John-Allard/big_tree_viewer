@@ -229,7 +229,7 @@ seq_003,Chimpanzee sample,Uganda,2023,9598,Pan,Hominidae`}</code></pre>
           <p>
             Samples collected in different years need not end at the same horizontal
             position. For an already dated tree with branch lengths in years, open
-            <strong> Scale labels settings</strong>, enter its <strong>Root calendar
+            <strong> Scale bars settings</strong>, enter its <strong>Root calendar
             year</strong>, and enable <strong>Show calendar-year axis</strong> in a
             linear rectangular view. With chronological dates applied to matched
             branches, <strong>Anchor calendar axis from CSV dates</strong> checks

@@ -20,8 +20,8 @@ for (const view of ["rectangular", "circular", "fan", "spiral"] as const) {
     const before = await sizes();
     const camera = await page.evaluate(() => window.__BIG_TREE_VIEWER_CANVAS_TEST__!.getCamera());
     await page.getByRole("button", { name: /Visual Options/ }).click();
-    await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Scale labels settings", exact: true });
+    await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Scale bars settings", exact: true });
     await dialog.getByRole("slider", { name: "Size scale", exact: true }).fill("1.8");
     await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__!.getState().figureStyles.scale.sizeScale === 1.8);
     const enlarged = await sizes();
@@ -128,7 +128,7 @@ test("scale settings only show controls for the selected geometry and axis", asy
   await page.goto(`/?btv_newick=${encodeURIComponent(newick)}&btv_view=rectangular`);
   await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
   await page.getByRole("button", { name: /Visual Options/ }).click();
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   const autoAngle = page.getByLabel("Auto angle from tip ordering", { exact: true });
   const angle = page.getByLabel("Circular center scale angle", { exact: true });
   const logBase = page.getByLabel("Log time scale base", { exact: true });
@@ -172,10 +172,12 @@ for (const view of ["rectangular", "circular", "fan", "spiral"] as const) {
     await page.goto(`/?btv_newick=${encodeURIComponent(view === "spiral" ? spiralNewick : newick)}&btv_view=${view}`);
     await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
     await page.getByRole("button", { name: /Visual Options/ }).click();
-    await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+    await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
     await page.getByRole("combobox", { name: "Stripe style", exact: true }).selectOption("dashed");
-    if (view === "circular" || view === "fan") {
+    if (view === "circular") {
       await page.getByLabel("Show internal circular radial scale bar", { exact: true }).check();
+    } else if (view === "fan") {
+      await expect(page.getByLabel("Show internal circular radial scale bar", { exact: true })).toBeDisabled();
     }
     await expect.poll(async () => (await readDecorations(page)).axes).toBeGreaterThan(0);
     await expect.poll(async () => (await readDecorations(page)).labels).toBeGreaterThan(0);
@@ -217,7 +219,7 @@ for (const view of ["rectangular", "circular", "fan", "spiral"] as const) {
     expect(decorations.labels).toBe(0);
     expect(decorations.guides).toBe(0);
     await page.getByLabel("Show scale bars", { exact: true }).check();
-    await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+    await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
     await expect(page.getByLabel("Show scale bar and ticks", { exact: true })).not.toBeChecked();
     await expect(page.getByLabel("Show scale bar labels", { exact: true })).toBeChecked();
     await expect(page.getByLabel("Show time stripes", { exact: true })).toBeChecked();
@@ -233,7 +235,7 @@ test("rectangular canvas removes the axis pixels but retains guide labels", asyn
   await page.goto(`/?btv_newick=${encodeURIComponent(newick)}&btv_view=rectangular`);
   await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
   await page.getByRole("button", { name: /Visual Options/ }).click();
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   const axisPixels = () => page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>("[data-testid=tree-canvas]")!;
     const dpr = canvas.width / canvas.getBoundingClientRect().width;
@@ -260,7 +262,7 @@ test("zoomed radial edge scales also honor independent component controls", asyn
   await page.goto(`/?btv_newick=${encodeURIComponent(newick)}&btv_view=circular`);
   await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
   await page.getByRole("button", { name: /Visual Options/ }).click();
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   await page.evaluate(() => {
     const api = window.__BIG_TREE_VIEWER_CANVAS_TEST__!;
     const camera = api.getCamera()!;
@@ -284,7 +286,7 @@ test("scale component settings survive a session round trip", async ({ page }) =
     Object.defineProperty(window, "showOpenFilePicker", { value: undefined, configurable: true });
   });
   await page.getByRole("button", { name: /Visual Options/ }).click();
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   await page.getByLabel("Show scale bar and ticks", { exact: true }).uncheck();
   await page.getByLabel("Show scale bar labels", { exact: true }).uncheck();
   await page.getByLabel("Show Time Stripe Labels", { exact: true }).check();
@@ -295,7 +297,7 @@ test("scale component settings survive a session round trip", async ({ page }) =
   const bytes = await readFile(file);
   const session = JSON.parse((bytes[0] === 0x1f ? gunzipSync(bytes) : bytes).toString("utf8"));
   expect(session.settings.figureStyles.scale).toMatchObject({ showScaleBar: false, showScaleBarLabels: false, showTimeGuideLabels: true });
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   await page.getByLabel("Show scale bar and ticks", { exact: true }).check();
   await page.getByLabel("Show Time Stripe Labels", { exact: true }).uncheck();
   await page.getByRole("heading", { name: "Big Tree Viewer", exact: true }).click();
@@ -303,7 +305,7 @@ test("scale component settings survive a session round trip", async ({ page }) =
   await page.getByRole("button", { name: "Load Session", exact: true }).click();
   await (await chooserPromise).setFiles(file);
   await expect.poll(async () => (await readDecorations(page)).axes).toBe(0);
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   await expect(page.getByLabel("Show scale bar and ticks", { exact: true })).not.toBeChecked();
   await expect(page.getByLabel("Show scale bar labels", { exact: true })).not.toBeChecked();
   await expect(page.getByLabel("Show Time Stripe Labels", { exact: true })).toBeChecked();
@@ -315,15 +317,15 @@ for (const width of [1100, 390]) {
     await page.goto(`/?btv_newick=${encodeURIComponent(newick)}`);
     await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
     await page.getByRole("button", { name: /Visual Options/ }).click();
-    await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Scale labels settings", exact: true });
+    await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Scale bars settings", exact: true });
     await page.getByLabel("Show Time Stripe Labels", { exact: true }).scrollIntoViewIfNeeded();
     const bounds = (await dialog.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
     await expect(page.getByLabel("Show Time Stripe Labels", { exact: true })).toBeInViewport();
-    await page.getByRole("button", { name: "Close Scale labels settings", exact: true }).scrollIntoViewIfNeeded();
-    await expect(page.getByRole("button", { name: "Close Scale labels settings", exact: true })).toBeInViewport();
+    await page.getByRole("button", { name: "Close Scale bars settings", exact: true }).scrollIntoViewIfNeeded();
+    await expect(page.getByRole("button", { name: "Close Scale bars settings", exact: true })).toBeInViewport();
     await page.screenshot({ path: `test-results/scale-components-${width}.png` });
   });
 }

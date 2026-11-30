@@ -103,6 +103,22 @@ export default function FaqPage() {
           </article>
 
           <article className="faq-entry">
+            <h2>How do genus/group labels work?</h2>
+            <div className="faq-answer">
+              <p>
+                In Visual Options, <strong>Show genus/group labels</strong> adds
+                labeled ribbons for neighboring tips that share the first token
+                of their labels, before the first space or underscore. For
+                example, <code>Canis_lupus</code> and <code>Canis_latrans</code>{" "}
+                can share a <code>Canis</code> ribbon. The same rule works for
+                strains, gene families, and other identifiers: put the shared
+                identifier first. This groups adjacent labels; it does not
+                validate taxonomy or combine groups in different parts of the tree.
+              </p>
+            </div>
+          </article>
+
+          <article className="faq-entry">
             <h2>How does taxonomy mapping work?</h2>
             <div className="faq-answer">
               <p>

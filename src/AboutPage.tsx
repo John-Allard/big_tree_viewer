@@ -6,7 +6,7 @@ const figureSections = [
     title: "Genus bands at low zoom",
     image: `${import.meta.env.BASE_URL}about/example-50k-genus-bands.png`,
     alt: "Circular Big Tree Viewer screenshot showing a 50k-tip tree with genus labels around the perimeter.",
-    text: "Individual tip labels are not legible when a tree with tens of thousands of tips is fit to the screen. When binomial species names are detected, genera are inferred from the tip labels and drawn as bands along the tip axis, giving readable structure at any zoom level.",
+    text: "Individual tip labels are not legible when a tree with tens of thousands of tips is fit to the screen. The bands shown here group neighboring tips by genus. The same genus/group labels can mark any consecutive tips that share the first token of their labels, such as a strain, gene family, or other identifier, without taxonomy mapping.",
   },
   {
     title: "Tip labels appear as you zoom in",

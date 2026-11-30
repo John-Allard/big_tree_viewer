@@ -173,6 +173,7 @@ function parseSharedFigureStyles(raw: unknown, viewMode: unknown): FigureStyleSe
       current.showScaleBarLabels = coerceBoolean(source.showScaleBarLabels, true);
       current.showTimeGuideLabels = coerceBoolean(source.showTimeGuideLabels, false);
       current.geologicBandOpacity = normalizeGeologicBandOpacity(source.geologicBandOpacity);
+      current.showGeologicPeriodLabels = coerceBoolean(source.showGeologicPeriodLabels, true);
       current.showPartialRadialScaleBar = coerceBoolean(source.showPartialRadialScaleBar, true);
       current.calendarAxis = coerceBoolean(source.calendarAxis, false);
       if (typeof source.calendarRootYear === "number" && Number.isFinite(source.calendarRootYear)

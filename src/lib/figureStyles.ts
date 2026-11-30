@@ -47,6 +47,7 @@ export interface LabelStyleSettings {
   showScaleBarLabels?: boolean;
   showTimeGuideLabels?: boolean;
   geologicBandOpacity?: number;
+  showGeologicPeriodLabels?: boolean;
   /** Legacy session field; opening-edge scales now follow the main scale controls. */
   showPartialRadialScaleBar?: boolean;
   angularOffsetDegrees?: number;
@@ -82,12 +83,12 @@ export const FONT_FAMILY_OPTIONS: Array<{ key: FontFamilyKey; label: string; css
 
 export const LABEL_STYLE_CLASS_LABELS: Record<LabelStyleClass, string> = {
   tip: "Tip labels",
-  genus: "Genus labels",
+  genus: "Genus/group labels",
   taxonomy: "Taxonomy overlays",
   internalNode: "Internal node labels",
   bootstrap: "Bootstrap labels",
   nodeHeight: "Node height labels",
-  scale: "Scale labels",
+  scale: "Scale bars",
 };
 
 export const TAXONOMY_LABEL_SIZE_SCALE_MIN = 0.55;

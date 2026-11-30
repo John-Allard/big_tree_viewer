@@ -325,10 +325,32 @@ button.secondary {
 
 .panel-title-block .panel-title-description {
   margin-top: 0.45rem;
-  font-size: 0.76rem;
-  line-height: 1.42;
+  font-size: 0.74rem;
+  line-height: 1.32;
   color: #475569;
   letter-spacing: 0;
+}
+
+.panel-title-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.76rem;
+  letter-spacing: 0;
+}
+
+.panel-title-link-separator {
+  color: #475569;
+}
+
+.panel-title-links a {
+  white-space: nowrap;
+}
+
+.panel-title-links svg {
+  width: 0.9em;
+  height: 0.9em;
+  vertical-align: -0.08em;
 }
 
 .panel-title-link {
@@ -2628,6 +2650,10 @@ button.secondary {
 .cladogram-layout-options {
   display: grid;
   gap: 8px;
+}
+
+.internal-radial-scale-toggle:has(input:disabled) {
+  opacity: 0.55;
 }
 
 .label-style-inline-toggle input[type="checkbox"],

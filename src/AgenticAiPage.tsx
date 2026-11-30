@@ -1,6 +1,6 @@
 export default function AgenticAiPage() {
   const skillZipUrl = "https://bigtreeviewer.net/agentic-ai/bigtreeviewer-agent-skill.zip";
-  const skillZipSha256 = "420df103b100ec0003a46e1fcae6c49d1293805ff03e5ceffa6b238b1aaa051d";
+  const skillZipSha256 = "71d49643edcc1a8fc675a72b2a2ac799e96123909266707a17a517bbe5e3e12e";
 
   return (
     <main className="about-page api-page">
@@ -67,6 +67,9 @@ export default function AgenticAiPage() {
     "settings": { "showGenusLabels": true }
   }
 }`}</code></pre>
+          <p><code>showGenusLabels</code> controls genus/group labels. It groups
+            neighboring tips by the first token of their labels, whether that
+            token names a genus, strain, or gene family.</p>
           <p>The <a href={`${import.meta.env.BASE_URL}#api`}>website launch API</a> is
             a separate integration: a website can open BTV for its visitors with a
             tree and initial display settings. It does not require a local MCP connection.</p>

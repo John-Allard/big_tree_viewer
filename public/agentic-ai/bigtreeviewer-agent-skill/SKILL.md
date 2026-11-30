@@ -116,6 +116,8 @@ Use command-line options for common settings:
 python scripts/btv_render.py tree.nwk --output figure.png --view radial --tip-labels false --genus-labels true --branch-thickness 1.2
 ```
 
+`--genus-labels` and `showGenusLabels` control genus/group labels. They group consecutive tips with the same opening token, such as a genus, strain, or gene family, without taxonomy mapping.
+
 For advanced settings, pass a JSON launch payload:
 
 ```bash

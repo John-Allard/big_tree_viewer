@@ -154,6 +154,9 @@ For example:
 }
 ```
 
+The `showGenusLabels` setting controls genus/group labels for neighboring tips
+with the same opening token, including genera, strains, and gene families.
+
 One JSON result is written to stdout. A background command exits when done; an
 `open_tree` command keeps its window alive until closed. Session IDs are scoped
 to the process; use MCP for a series of operations. The GUI executable needs a

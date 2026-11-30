@@ -65,7 +65,7 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--view", choices=["rectangular", "radial", "circular", "fan", "spiral"], help="Tree view mode. Circular and fan remain accepted as radial presets.")
     parser.add_argument("--order", choices=["asc", "desc", "input"], help="Child ordering.")
     parser.add_argument("--tip-labels", type=parse_bool, help="Show tip labels: true or false.")
-    parser.add_argument("--genus-labels", type=parse_bool, help="Show genus labels: true or false.")
+    parser.add_argument("--genus-labels", type=parse_bool, help="Show genus/group labels for neighboring tips with the same first token: true or false.")
     parser.add_argument("--taxonomy", type=parse_bool, help="Show taxonomy overlays when the payload contains taxonomy.")
     parser.add_argument("--taxonomy-branch-colors", type=parse_bool, help="Color branches using taxonomy mapping.")
     parser.add_argument("--map-taxonomy", action="store_true", help="Run Big Tree Viewer's standard taxonomy mapper after loading the tree using an already cached taxonomy archive.")

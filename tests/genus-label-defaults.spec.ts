@@ -25,7 +25,7 @@ for (const method of ["file drop", "text drop", "paste", "file input"] as const)
   test(`${method} enables genus labels for a new binomial tree after taxonomy hid them`, async ({ page }) => {
     await openSmallTree(page);
     await page.evaluate(() => window.__BIG_TREE_VIEWER_APP_TEST__!.setMockTaxonomy());
-    const checkbox = page.getByLabel("Show genus labels", { exact: true });
+    const checkbox = page.getByLabel("Show genus/group labels", { exact: true });
     await expect(checkbox).not.toBeChecked();
     await expect(checkbox).toBeDisabled();
 
@@ -44,7 +44,7 @@ for (const method of ["file drop", "text drop", "paste", "file input"] as const)
       await page.getByPlaceholder("Paste a Newick or NEXUS tree string here").fill(newTree);
       await page.getByRole("button", { name: "Load Pasted Tree", exact: true }).click();
     } else {
-      await page.locator('input[type="file"]').first().setInputFiles({ name: "new-tree.nwk", mimeType: "text/plain", buffer: Buffer.from(newTree) });
+      await page.locator('[data-tour="data"] input[type="file"]').setInputFiles({ name: "new-tree.nwk", mimeType: "text/plain", buffer: Buffer.from(newTree) });
     }
     await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST_INTERNAL__?.names?.includes("NewRoot"));
     await expect(checkbox).toBeEnabled();
@@ -65,7 +65,7 @@ for (const saved of [false, true]) {
     await page.evaluate(() => {
       Object.defineProperty(window, "showSaveFilePicker", { value: undefined, configurable: true });
     });
-    const checkbox = page.getByLabel("Show genus labels", { exact: true });
+    const checkbox = page.getByLabel("Show genus/group labels", { exact: true });
     await checkbox.setChecked(saved);
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: "Save Session", exact: true }).click();
@@ -81,13 +81,27 @@ test("launch options can explicitly disable genus labels for binomial tips", asy
   await page.goto(`/?btv_newick=${encodeURIComponent(initialTree)}&btv_genus_labels=false`);
   await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
   await page.getByRole("button", { name: /Visual Options/ }).click();
-  await expect(page.getByLabel("Show genus labels", { exact: true })).not.toBeChecked();
+  await expect(page.getByLabel("Show genus/group labels", { exact: true })).not.toBeChecked();
 });
 
 test("identifier-only tips do not enable genus labels", async ({ page }) => {
   await openSmallTree(page);
-  await expect(page.getByLabel("Show genus labels", { exact: true })).toBeChecked();
+  await expect(page.getByLabel("Show genus/group labels", { exact: true })).toBeChecked();
   await dropFile(page, "identifiers.nwk", Buffer.from("(taxid=9606:1,Sequence_123:1,456:1)IdentifierRoot;"));
   await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST_INTERNAL__?.names?.includes("IdentifierRoot"));
-  await expect(page.getByLabel("Show genus labels", { exact: true })).not.toBeChecked();
+  await expect(page.getByLabel("Show genus/group labels", { exact: true })).not.toBeChecked();
+});
+
+test("genus/group labels draw consecutive gene-family groups", async ({ page }) => {
+  await openSmallTree(page);
+  const geneTree = "((WNT3A_Homo_sapiens:1,WNT3A_Mus_musculus:1):1,(WNT5A_Homo_sapiens:1,Canis_lupus:1):1)GeneRoot;";
+  await dropFile(page, "genes.nwk", Buffer.from(geneTree));
+  await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST_INTERNAL__?.names.includes("GeneRoot"));
+  const groupToggle = page.getByLabel("Show genus/group labels", { exact: true });
+  await expect(groupToggle).toBeChecked();
+  await expect(page.locator("label").filter({ has: groupToggle })).toHaveAttribute("title", /gene family/);
+  await page.getByRole("button", { name: "Genus/group labels settings", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Genus/group labels settings", exact: true })).toBeVisible();
+  const svg = await page.evaluate(() => window.__BIG_TREE_VIEWER_CANVAS_TEST__!.buildCurrentSvgForTest());
+  expect(svg).toContain(">WNT3A</text>");
 });

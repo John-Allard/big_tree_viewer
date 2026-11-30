@@ -16,6 +16,7 @@ import type { HoverInfo, LayoutOrder, TreeModel, ViewMode, ZoomAxisMode } from "
 import type { MetadataLegendPlacement, MetadataLegendPosition, MetadataLegendSection } from "../lib/metadataLegend";
 
 export const TIME_STRIPE_STYLES = ["bands", "age-gradient", "dashed", "geologic-periods"] as const;
+export const FAN_EDGE_SCALE_MAX_DEGREES = 270;
 export type TimeStripeStyle = typeof TIME_STRIPE_STYLES[number];
 
 export function isTimeStripeStyle(value: unknown): value is TimeStripeStyle {

@@ -63,6 +63,7 @@ import type {
 } from "./treeCanvasTypes";
 import {
   BRANCH_COLOR,
+  FAN_EDGE_SCALE_MAX_DEGREES,
   GENUS_COLOR,
   HOVER_COLOR,
   LABEL_FONT,
@@ -72,6 +73,7 @@ import {
   arcSubspanWithinSpan,
   appendCircularArcSegments,
   buildCircularScaleBar,
+  circularScaleBandSpans,
   choosePartialRadialScale,
   buildStripeBoundaries,
   buildStripeLevels,
@@ -7206,7 +7208,9 @@ export default function TreeCanvas({
         const fit = fitCameraForMode(viewMode);
         return fit?.kind === "circular" ? fit : null;
       }
-      return { ...camera };
+      const nextCamera = { ...camera };
+      setCircularCameraRotation(nextCamera, circularRotation);
+      return nextCamera;
     }
     const safeScale = Math.max(camera.scale, 1e-9);
     const savedDx = ((savedWidth * 0.5) - camera.translateX) / safeScale;
@@ -7219,12 +7223,12 @@ export default function TreeCanvas({
       ...camera,
       scale: camera.scale * (Math.min(size.width, size.height) / Math.max(1, Math.min(savedWidth, savedHeight))),
     };
-    setCircularCameraRotation(nextCamera, camera.rotation);
+    setCircularCameraRotation(nextCamera, circularRotation);
     const rotatedCenter = rotateCircularWorldPoint(nextCamera, centerWorld.x, centerWorld.y);
     nextCamera.translateX = (size.width * 0.5) - (rotatedCenter.x * nextCamera.scale);
     nextCamera.translateY = (size.height * 0.5) - (rotatedCenter.y * nextCamera.scale);
     return nextCamera;
-  }, [fitCameraForMode, size.height, size.width, viewMode]);
+  }, [circularRotation, fitCameraForMode, size.height, size.width, viewMode]);
 
   const zoomAtPoint = useCallback((localX: number, localY: number, zoom: number): void => {
     if (!tree || !Number.isFinite(zoom) || zoom <= 0) {
@@ -8336,11 +8340,27 @@ export default function TreeCanvas({
     const geologicBands = showTimeStripes && timeStripeStyle === "geologic-periods" && tree.isUltrametric
       ? geologicPeriodBands(tree.rootAge, figureStyles.scale.geologicBandOpacity)
       : [];
-    const geologicLabels: Array<{ name: string; x: number; y: number; width: number; angle: number }> = [];
+    const geologicLabels: Array<{ name: string; x: number; y: number; width: number; angle: number; abbreviate: boolean }> = [];
     const geologicAxisBands: Array<{ x: number; y: number; width: number; fill: string }> = [];
-    const addGeologicLabel = (name: string, x: number, y: number, width: number, angle = 0) => {
+    const radialGeologicAxisBands: Array<{ points: Array<{ x: number; y: number }>; fill: string }> = [];
+    const addGeologicLabel = (name: string, x: number, y: number, width: number, angle = 0, abbreviate = false) => {
+      if (figureStyles.scale.showGeologicPeriodLabels === false) return;
       const upright = normalizeRotation(angle * 180 / Math.PI) * Math.PI / 180;
-      geologicLabels.push({ name, x, y, width, angle: upright });
+      geologicLabels.push({ name, x, y, width, angle: upright, abbreviate });
+    };
+    const addRadialGeologicAxisBand = (
+      name: string, fill: string,
+      start: { x: number; y: number }, end: { x: number; y: number },
+      offsetX: number, offsetY: number, label = true,
+    ) => {
+      radialGeologicAxisBands.push({
+        points: [start, end, { x: end.x + offsetX, y: end.y + offsetY }, { x: start.x + offsetX, y: start.y + offsetY }],
+        fill,
+      });
+      if (label) {
+        addGeologicLabel(name, (start.x + end.x + offsetX) / 2, (start.y + end.y + offsetY) / 2,
+          Math.hypot(end.x - start.x, end.y - start.y), Math.atan2(end.y - start.y, end.x - start.x), true);
+      }
     };
     const phylopicByKey = phylopicEnabled
       ? new Map(phylopicSilhouettes.map((silhouette) => [silhouette.key, silhouette]))
@@ -12534,29 +12554,27 @@ export default function TreeCanvas({
           .map((boundary) => circularRadiusForBoundary(boundary.value) * camera.scale),
       ) : null;
       const edgeIntersections = circularScaleBar?.ticks.filter((tick) => tick.boundary.value !== 0).length ?? 0;
-      const useCentralScale = circularScaleBar === null || Boolean(partialScalePlacement
+      const useAutomaticCentralScale = circularScaleBar === null || Boolean(partialScalePlacement
         && partialScalePlacement.visibleFraction > 0
         && partialScalePlacement.intersections > 0
         && partialScalePlacement.intersections >= edgeIntersections);
       const scaleCenterVisible = centerPoint.x >= (exportCapture ? 0 : visibleViewportLeftInset)
         && centerPoint.x <= renderSize.width && centerPoint.y >= 0 && centerPoint.y <= renderSize.height;
-      // Wide openings use unobtrusive central labels only while their anchor is visible.
+      const fanEdgeScaleOnly = configuredRadialSpanDegrees <= FAN_EDGE_SCALE_MAX_DEGREES;
+      // Nearly closed circles use central labels only while their anchor is visible.
       // Once cropped past the root, use the same edge/viewport axes as narrower fans.
-      const partialScaleLabelsOnly = isPartialRadial && scaleCenterVisible
-        && polarAngleSpan >= (Math.PI * 1.5) - 1e-9;
-      const drawCenterRadialBar = isPartialRadial
-        ? !partialScaleLabelsOnly
-        : showCircularCenterRadialScaleBar;
+      const partialScaleLabelsOnly = isPartialRadial && scaleCenterVisible && !fanEdgeScaleOnly;
+      // An explicit internal scale replaces the automatic placement, never adds a second axis.
+      const useInternalRadialScale = showCircularCenterRadialScaleBar && scaleCenterVisible && !fanEdgeScaleOnly;
+      const useCentralScale = useInternalRadialScale || useAutomaticCentralScale;
+      const useOpeningScale = isPartialRadial && !partialScaleLabelsOnly && !useInternalRadialScale;
+      const drawCenterRadialBar = useInternalRadialScale || useOpeningScale;
       const showCentralTimeLabels = useCentralScale && (drawScaleLabels || drawGuideLabels);
-      const centerScaleTheta = isPartialRadial && !partialScaleLabelsOnly
+      const centerScaleTheta = useOpeningScale
         ? partialScalePlacement!.theta
         : (-circularCenterScaleAngleDegrees * Math.PI) / 180;
-      const centralScales = useCentralScale && !(isPartialRadial && partialScaleLabelsOnly && showCircularCenterRadialScaleBar)
-        ? [{ theta: centerScaleTheta, bar: drawCenterRadialBar, opening: isPartialRadial && !partialScaleLabelsOnly }]
-        : [];
-      if (showCircularCenterRadialScaleBar && (isPartialRadial || !useCentralScale)) {
-        centralScales.push({ theta: (-circularCenterScaleAngleDegrees * Math.PI) / 180, bar: true, opening: false });
-      }
+      const geologicLabelsAlongAxis = (drawScaleAxis || drawScaleLabels || drawGuideLabels)
+        && (useCentralScale ? useOpeningScale : circularScaleBar !== null);
       timing.circularCachePrepMs += performance.now() - circularCachePrepStartTime;
 
       if (showTimeStripes) {
@@ -12577,7 +12595,7 @@ export default function TreeCanvas({
               return fullCircle ? `${arc(0, Math.PI)} ${arc(Math.PI, 2 * Math.PI)}` : arc(stripeStartTheta, stripeEndTheta);
             }, undefined, undefined, band.fill);
             const mid = (inner + outer) / 2;
-            if (outer - inner >= 16) {
+            if (!geologicLabelsAlongAxis && outer - inner >= 16) {
               addGeologicLabel(band.name, center.x + Math.cos(labelTheta) * mid, center.y + Math.sin(labelTheta) * mid,
                 Math.min(125, mid * Math.min(0.8, polarAngleSpan * 0.65)), labelTheta + Math.PI / 2);
             }
@@ -15749,7 +15767,7 @@ export default function TreeCanvas({
       (renderDebug.circular as Record<string, unknown>).centerScaleTickCount = displayedCircularCenterScaleBoundaries.length;
       (renderDebug.circular as Record<string, unknown>).showCenterRadialScaleBar = useCentralScale && drawScaleAxis && drawCenterRadialBar;
       (renderDebug.circular as Record<string, unknown>).showInternalRadialScaleBar = drawScaleAxis
-        && centralScales.some((scale) => scale.bar && !scale.opening);
+        && useInternalRadialScale;
       (renderDebug.circular as Record<string, unknown>).scaleBarPlacement = useCentralScale ? "radial" : circularScaleBar?.kind;
       (renderDebug.circular as Record<string, unknown>).radialScaleTheta = centerScaleTheta + rotationAngle;
       (renderDebug.circular as Record<string, unknown>).radialScaleVisibleFraction = partialScalePlacement?.visibleFraction;
@@ -15773,26 +15791,33 @@ export default function TreeCanvas({
         let scaleFontSize = scaleLabelFontSize("scale", 11);
         ctx.font = fontSpec("scale", scaleFontSize);
         ctx.textBaseline = "middle";
-        for (const centralScale of centralScales) {
-          const drawCenterRadialBar = centralScale.bar;
-          const centerScaleTheta = centralScale.theta;
+        if (useCentralScale) {
           const showCentralTimeLabels = drawScaleLabels || drawGuideLabels;
           scaleFontSize = scaleLabelFontSize("scale", 11);
           ctx.font = fontSpec("scale", scaleFontSize);
           ctx.fillStyle = "#6b7280";
-          const centerScaleBarTheta = drawCenterRadialBar && !centralScale.opening
+          const centerScaleBarTheta = drawCenterRadialBar && !useOpeningScale
             ? centerScaleTheta + ((2.5 * Math.PI) / 180)
             : centerScaleTheta;
           const centerScaleBarTangentX = -Math.sin(centerScaleBarTheta + rotationAngle);
           const centerScaleBarTangentY = Math.cos(centerScaleBarTheta + rotationAngle);
           // A semicircle's axis is parallel to its open edge, just below it in tree coordinates.
-          const gapOffsetPx = centralScale.opening ? partialScalePlacement?.offsetPx ?? 0 : 0;
+          const gapOffsetPx = useOpeningScale ? partialScalePlacement?.offsetPx ?? 0 : 0;
           const centerScalePoint = (radius: number) => {
             const world = polarToCartesian(radius, centerScaleBarTheta);
             const screen = worldToScreenCircular(camera, world.x, world.y);
             return { x: screen.x + centerScaleBarTangentX * gapOffsetPx,
               y: screen.y + centerScaleBarTangentY * gapOffsetPx };
           };
+          if (useOpeningScale && partialScalePlacement) {
+            const inset = -14 * partialScalePlacement.labelSide;
+            for (const band of geologicBands) {
+              addRadialGeologicAxisBand(band.name, band.fill,
+                centerScalePoint(circularRadiusForBoundary(band.olderMa)),
+                centerScalePoint(circularRadiusForBoundary(band.youngerMa)),
+                centerScaleBarTangentX * inset, centerScaleBarTangentY * inset);
+            }
+          }
           let centerScaleLabelOffsetPx = drawCenterRadialBar
             ? Math.max((scaleFontSize * 0.72) + 3, scaleFontSize)
             : 0;
@@ -15881,7 +15906,7 @@ export default function TreeCanvas({
           (renderDebug.circular as Record<string, unknown>).centerScaleUnitOmitted = omitCenterScaleUnit;
           (renderDebug.circular as Record<string, unknown>).centerScaleBoundaryGapPx = centerScaleBoundaryGapPx;
           const rotateCenterScaleLabels = Math.abs(centerScaleLabelRotation) > 1e-6;
-          if (centralScale.opening && partialScalePlacement) centerScaleLabelOffsetPx *= -partialScalePlacement.labelSide;
+          if (useOpeningScale && partialScalePlacement) centerScaleLabelOffsetPx *= -partialScalePlacement.labelSide;
           const centerScaleTextBaseline: CanvasTextBaseline = drawCenterRadialBar ? "middle" : "bottom";
           ctx.textBaseline = centerScaleTextBaseline;
           (renderDebug.circular as Record<string, unknown>).centerScaleLabelBaseline = centerScaleTextBaseline;
@@ -15965,6 +15990,25 @@ export default function TreeCanvas({
         scaleFontSize = scaleLabelFontSize("scale", 11);
         ctx.font = fontSpec("scale", scaleFontSize);
         if (!useCentralScale && circularScaleBar) {
+          const horizontal = circularScaleBar.kind === "bottom";
+          const axisPosition = circularScaleBar.axisPosition;
+          const axisPoint = (position: number) => horizontal ? { x: position, y: axisPosition } : { x: axisPosition, y: position };
+          for (const band of geologicBands) {
+            const spans = circularScaleBandSpans(
+              circularScaleBar, centerPoint.x, centerPoint.y,
+              circularRadiusForBoundary(band.olderMa) * camera.scale,
+              circularRadiusForBoundary(band.youngerMa) * camera.scale,
+              horizontal && !exportCapture ? visibleViewportLeftInset + 28 : 28,
+              (horizontal ? renderSize.width : renderSize.height) - 28,
+              { start: polarAngleStart + rotationAngle, span: polarAngleSpan },
+            );
+            const widest = spans.reduce<[number, number] | null>((best, span) =>
+              !best || span[1] - span[0] > best[1] - best[0] ? span : best, null);
+            for (const span of spans) {
+              addRadialGeologicAxisBand(band.name, band.fill, axisPoint(span[0]), axisPoint(span[1]),
+                horizontal ? 0 : 14, horizontal ? -14 : 0, span === widest);
+            }
+          }
           ctx.fillStyle = "rgba(251,252,254,0.97)";
           if ((drawScaleAxis || drawScaleLabels) && circularScaleBar.kind === "bottom") {
             ctx.fillRect(0, Math.max(0, circularScaleBar.axisPosition - 12), renderSize.width, renderSize.height);
@@ -16161,6 +16205,15 @@ export default function TreeCanvas({
       ctx.fillRect(band.x, band.y, band.width, 16);
       pushSceneRect(band.x, band.y, band.width, 16, band.fill);
     }
+    for (const { points, fill } of radialGeologicAxisBands) {
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (const point of points.slice(1)) ctx.lineTo(point.x, point.y);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      pushScenePath(() => svgPolygonPath(points), undefined, undefined, fill);
+    }
     if (geologicLabels.length > 0) {
       ctx.save();
       ctx.font = "11px Arial";
@@ -16168,7 +16221,12 @@ export default function TreeCanvas({
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (const label of geologicLabels) {
-        const width = ctx.measureText(label.name).width;
+        let text = label.name;
+        let width = ctx.measureText(text).width;
+        if (label.abbreviate && width + 8 > label.width) {
+          text = `${label.name.slice(0, 3)}.`;
+          width = ctx.measureText(text).width;
+        }
         const halfX = (width * Math.abs(Math.cos(label.angle)) + 11 * Math.abs(Math.sin(label.angle))) / 2;
         const halfY = (width * Math.abs(Math.sin(label.angle)) + 11 * Math.abs(Math.cos(label.angle))) / 2;
         if (width + 8 > label.width || label.x - halfX < 0 || label.x + halfX > renderSize.width
@@ -16176,9 +16234,9 @@ export default function TreeCanvas({
         ctx.save();
         ctx.translate(label.x, label.y);
         ctx.rotate(label.angle);
-        ctx.fillText(label.name, 0, 0);
+        ctx.fillText(text, 0, 0);
         ctx.restore();
-        pushSceneText(label.name, label.x, label.y, "#263241", 11, "Arial", "middle", label.angle, undefined, "middle");
+        pushSceneText(text, label.x, label.y, "#263241", 11, "Arial", "middle", label.angle, undefined, "middle");
       }
       ctx.restore();
     }

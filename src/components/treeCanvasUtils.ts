@@ -246,6 +246,47 @@ export function buildCircularScaleBar(
   return { kind: "left", axisPosition: leftX, ticks: leftTicks };
 }
 
+export function circularScaleBandSpans(
+  scale: Pick<CircularScaleBar, "kind" | "axisPosition">,
+  centerX: number, centerY: number, innerRadius: number, outerRadius: number,
+  min: number, max: number, sector: { start: number; span: number },
+): Array<[number, number]> {
+  const horizontal = scale.kind === "bottom";
+  const fixed = scale.axisPosition - (horizontal ? centerY : centerX);
+  if (outerRadius <= Math.abs(fixed)) return [];
+  const origin = horizontal ? centerX : centerY;
+  const cuts = [min, max];
+  for (const radius of [innerRadius, outerRadius]) {
+    if (radius <= Math.abs(fixed)) continue;
+    const delta = Math.sqrt(radius * radius - fixed * fixed);
+    cuts.push(origin - delta, origin + delta);
+  }
+  if (sector.span < Math.PI * 2 - 1e-9) {
+    for (const angle of [sector.start, sector.start + sector.span]) {
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+      const normal = horizontal ? dy : dx;
+      if (Math.abs(normal) < 1e-9) continue;
+      const distance = fixed / normal;
+      if (distance >= 0) cuts.push(origin + distance * (horizontal ? dx : dy));
+    }
+  }
+  const sorted = cuts.filter(value => value >= min && value <= max).sort((a, b) => a - b);
+  const spans: Array<[number, number]> = [];
+  for (let index = 1; index < sorted.length; index += 1) {
+    const start = sorted[index - 1];
+    const end = sorted[index];
+    if (end - start < 1e-6) continue;
+    const along = (start + end) / 2 - origin;
+    const radius = Math.hypot(along, fixed);
+    if (radius < innerRadius || radius > outerRadius) continue;
+    const angle = Math.atan2(horizontal ? fixed : along, horizontal ? along : fixed);
+    if (sector.span < Math.PI * 2 - 1e-9 && wrapPositive(angle - sector.start) > sector.span + 1e-9) continue;
+    spans.push([start, end]);
+  }
+  return spans;
+}
+
 export function choosePartialRadialScale(
   centerX: number, centerY: number, width: number, height: number,
   viewportLeft: number, innerRadius: number, outerRadius: number,

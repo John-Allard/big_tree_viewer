@@ -549,7 +549,7 @@ test("comparison stats switch trees and search zoom highlights matching tips in 
 
   await page.getByRole("button", { name: "Search" }).click();
   const searchPanel = page.locator(".panel-section").filter({ has: page.getByRole("button", { name: "Search" }) });
-  await searchPanel.getByPlaceholder("Search tip, node, genus, or taxonomy names").fill("A");
+  await searchPanel.getByPlaceholder("Search tip, node, group, or taxonomy names").fill("A");
   const zoomButton = searchPanel.getByRole("button", { name: "Zoom In" });
   await zoomButton.click();
   await expect(zoomButton).toHaveAttribute("aria-pressed", "true");

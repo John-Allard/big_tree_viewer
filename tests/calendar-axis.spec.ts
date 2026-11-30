@@ -147,7 +147,7 @@ test("CSV dates anchor calendar labels in PNG/SVG workflows and saved sessions",
   await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().metadataColoredNodeCount === 3);
   const visual = page.locator(".panel-section .section-toggle").filter({ hasText: "Visual Options" });
   if (await visual.getAttribute("aria-expanded") !== "true") await visual.click();
-  await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
   const calendarToggle = page.getByLabel("Use Calendar Year Axis", { exact: true });
   await expect(calendarToggle).toBeEnabled();
   await expect(calendarToggle).not.toBeChecked();
@@ -174,7 +174,7 @@ test("CSV dates anchor calendar labels in PNG/SVG workflows and saved sessions",
   }));
   expect(svg).toMatch(/>2000<\/text>/);
   expect(svg).not.toContain("mya");
-  await page.getByRole("button", { name: "Close Scale labels settings", exact: true }).click();
+  await page.getByRole("button", { name: "Close Scale bars settings", exact: true }).click();
   await page.evaluate(() => Object.defineProperty(window, "showSaveFilePicker", { value: undefined, configurable: true }));
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save Session", exact: true }).click();

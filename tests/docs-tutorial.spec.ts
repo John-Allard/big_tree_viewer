@@ -98,9 +98,11 @@ test("documentation describes comparison, measurements, annotations, and optiona
   await expect(page.getByText("Tree comparison", { exact: true })).toBeVisible();
   await expect(page.getByText("Node annotations", { exact: true })).toBeVisible();
   await expect(page.getByText(/optional kingdom ribbons/)).toBeVisible();
+  await expect(page.getByText(/strain, gene family, or other identifier/)).toBeVisible();
 
   await page.goto("/#faq");
   await expect(page.getByRole("heading", { name: "How does tree comparison work?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How do genus/group labels work?" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "What tree statistics and distance measurements are available?" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "How are support values, node heights, and node-height intervals displayed?" })).toBeVisible();
 });

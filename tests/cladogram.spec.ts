@@ -391,7 +391,7 @@ for (const view of ["rectangular", "circular", "spiral"] as const) {
     expect(decorations.svg).not.toContain("#6b7280");
     expect(decorations.axisPixels).toBe(0);
     await page.getByLabel("Show scale bars", { exact: true }).check();
-    await page.getByRole("button", { name: "Scale labels settings", exact: true }).click();
+    await page.getByRole("button", { name: "Scale bars settings", exact: true }).click();
     await expect(page.getByLabel("Show time stripes", { exact: true })).toBeVisible();
     await page.getByLabel("Show time stripes", { exact: true }).uncheck();
     await expect(page.getByLabel("Show scale bars", { exact: true })).toBeChecked();

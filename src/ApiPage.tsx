@@ -312,7 +312,7 @@ taxonomy: {
               <tr><th scope="row"><code>btv_order</code></th><td><code>asc</code>, <code>desc</code>, <code>input</code></td><td>Sort by ascending or descending subtree size, or retain the input order.</td></tr>
               <tr><th scope="row"><code>btv_tip_labels</code></th><td><code>true</code>, <code>false</code></td><td>Show tip labels.</td></tr>
               <tr><th scope="row"><code>btv_align_tip_labels</code></th><td><code>true</code>, <code>false</code></td><td>Align tip labels at the rectangular tree edge with dotted leaders or at the radial outer radius.</td></tr>
-              <tr><th scope="row"><code>btv_genus_labels</code></th><td><code>true</code>, <code>false</code></td><td>Show genus labels.</td></tr>
+              <tr><th scope="row"><code>btv_genus_labels</code></th><td><code>true</code>, <code>false</code></td><td>Show genus/group labels for neighboring tips with the same leading token.</td></tr>
               <tr><th scope="row"><code>btv_taxonomy</code></th><td><code>true</code>, <code>false</code></td><td>Show taxonomy overlays if taxonomy is loaded in the payload.</td></tr>
               <tr><th scope="row"><code>btv_taxonomy_branch_colors</code></th><td><code>true</code>, <code>false</code></td><td>Color branches from taxonomy mapping.</td></tr>
               <tr><th scope="row"><code>btv_map_taxonomy</code></th><td><code>true</code>, <code>false</code></td><td>Run standard taxonomy mapping after launch using the selected cached taxonomy archive.</td></tr>
@@ -508,7 +508,7 @@ window.addEventListener("message", (event) => {
     metadataTaxIdColumn?: string, // UI selection only; API mapping uses metadata.taxIdColumn
     metadataRankColumns?: { [rank: string]: string | undefined }, // preselects controls; requires UI Apply
     alignTipLabels?: boolean,
-    showGenusLabels?: boolean,
+    showGenusLabels?: boolean, // Genus/group labels, including strains and gene families with a shared leading token
     showInternalNodeLabels?: boolean,
     showBootstrapLabels?: boolean,
     showNodeHeightLabels?: boolean,
@@ -537,7 +537,7 @@ window.addEventListener("message", (event) => {
     extendRectScaleToTick?: boolean, // rectangular only
     useAutoCircularCenterScaleAngle?: boolean, // internal radial scale angle
     circularCenterScaleAngleDegrees?: number, // manual internal angle, when auto is false
-    showCircularCenterRadialScaleBar?: boolean, // internal radial axis, any angular span; independent of automatic edge scales
+    showCircularCenterRadialScaleBar?: boolean, // prefer internal axis above 270 degrees when the center is visible
     customCladeRibbons?: Array<{
       id: string, node: number, label: string, color: string,
       placement: "inside" | "outside", enabled: boolean, widthPx?: number, labelSizePx?: number
@@ -562,7 +562,7 @@ window.addEventListener("message", (event) => {
       internalNode?: { angularOffsetDegrees?: number, metadataAngularOffsetDegrees?: number, sizeScale?: number, offsetXPx?: number, offsetYPx?: number, polarOrientation?: "tangential" | "radial", metadataPlacement?: "node" | "stem" | "auto", metadataColorMode?: "branch" | "fixed", metadataColor?: string },
       bootstrap?: { angularOffsetDegrees?: number, sizeScale?: number, decimalPlaces?: number, polarOrientation?: "tangential" | "radial" },
       nodeHeight?: { angularOffsetDegrees?: number, sizeScale?: number, decimalPlaces?: number, polarOrientation?: "tangential" | "radial" },
-      scale?: { sizeScale?: number, showScaleBar?: boolean, showScaleBarLabels?: boolean, showTimeGuideLabels?: boolean, calendarAxis?: boolean, calendarRootYear?: number, geologicBandOpacity?: number }, // 0-1, default 0.22
+      scale?: { sizeScale?: number, showScaleBar?: boolean, showScaleBarLabels?: boolean, showTimeGuideLabels?: boolean, calendarAxis?: boolean, calendarRootYear?: number, geologicBandOpacity?: number, showGeologicPeriodLabels?: boolean }, // band opacity 0-1, default 0.22
       [labelClass: string]: object | undefined
     },
     metadataMarkersEnabled?: boolean,

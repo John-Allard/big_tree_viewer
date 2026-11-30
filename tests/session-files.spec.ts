@@ -188,8 +188,12 @@ test("radial sessions restore rotation noise as zero and preserve intentional fr
   const session = await save();
   expect(session.settings.circularRotationDegrees).toBe(0);
 
-  const restore = async (degrees: number, filename: string) => {
+  const restore = async (degrees: number, filename: string, treeLabel = session.tree.label) => {
     session.settings.circularRotationDegrees = degrees;
+    session.tree.label = treeLabel;
+    session.canvas.camera.rotation = degrees * Math.PI / 180;
+    session.canvas.camera.rotationCos = Math.cos(session.canvas.camera.rotation);
+    session.canvas.camera.rotationSin = Math.sin(session.canvas.camera.rotation);
     const choosing = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Load Session", exact: true }).click();
     await (await choosing).setFiles({
@@ -207,6 +211,15 @@ test("radial sessions restore rotation noise as zero and preserve intentional fr
   expect((await save()).settings.circularRotationDegrees).toBe(-12.345);
   const subtree = await page.evaluate(() => window.__BIG_TREE_VIEWER_CANVAS_TEST__?.buildSharedSubtreePayloadForTest(1));
   expect(subtree?.visual.circularRotationDegrees).toBe(-12.345);
+
+  await restore(-0.6108652381980153, "legacy-subtree.btvsession", "shared subtree");
+  await expect(rotation).toHaveValue("0");
+  const repaired = await save();
+  expect(repaired.settings.circularRotationDegrees).toBe(0);
+  expect(repaired.canvas.camera.rotation).toBe(0);
+
+  await restore(-0.61, "intentional-subdegree.btvsession", "shared subtree");
+  await expect(rotation).toHaveValue("-0.61");
 });
 
 test("session save opens native picker before async session preparation", async ({ page }) => {
