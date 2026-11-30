@@ -521,7 +521,7 @@ window.addEventListener("message", (event) => {
     errorBarCapSizePx?: number,
     branchThicknessScale?: number,
     showTimeStripes?: boolean,
-    timeStripeStyle?: "age-gradient" | "dashed" | "bands",
+    timeStripeStyle?: "age-gradient" | "dashed" | "bands" | "geologic-periods", // ICS chart; ultrametric trees in Ma
     showScaleBars?: boolean,
     showCladogram?: boolean,
     ultrametricCladogram?: boolean,
@@ -562,7 +562,7 @@ window.addEventListener("message", (event) => {
       internalNode?: { angularOffsetDegrees?: number, metadataAngularOffsetDegrees?: number, sizeScale?: number, offsetXPx?: number, offsetYPx?: number, polarOrientation?: "tangential" | "radial", metadataPlacement?: "node" | "stem" | "auto", metadataColorMode?: "branch" | "fixed", metadataColor?: string },
       bootstrap?: { angularOffsetDegrees?: number, sizeScale?: number, decimalPlaces?: number, polarOrientation?: "tangential" | "radial" },
       nodeHeight?: { angularOffsetDegrees?: number, sizeScale?: number, decimalPlaces?: number, polarOrientation?: "tangential" | "radial" },
-      scale?: { sizeScale?: number, showScaleBar?: boolean, showScaleBarLabels?: boolean, showTimeGuideLabels?: boolean, calendarAxis?: boolean, calendarRootYear?: number },
+      scale?: { sizeScale?: number, showScaleBar?: boolean, showScaleBarLabels?: boolean, showTimeGuideLabels?: boolean, calendarAxis?: boolean, calendarRootYear?: number, geologicBandOpacity?: number }, // 0-1, default 0.22
       [labelClass: string]: object | undefined
     },
     metadataMarkersEnabled?: boolean,

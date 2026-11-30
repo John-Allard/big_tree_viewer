@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { flushSync } from "react-dom";
 import { Check, X } from "lucide-react";
 import { createCladogramTree, DEFAULT_ULTRAMETRIC_CLADOGRAM_METHOD, DEFAULT_CLADOGRAM_LOG_STRENGTH } from "../lib/cladogram";
+import { geologicPeriodBands } from "../lib/geologicPeriods";
 import {
   fontFamilyCss,
   fontStyleCss,
@@ -8332,6 +8333,15 @@ export default function TreeCanvas({
       }
       exportCaptureRef.current.elements.push({ kind: "image", href, x, y, width, height, opacity });
     };
+    const geologicBands = showTimeStripes && timeStripeStyle === "geologic-periods" && tree.isUltrametric
+      ? geologicPeriodBands(tree.rootAge, figureStyles.scale.geologicBandOpacity)
+      : [];
+    const geologicLabels: Array<{ name: string; x: number; y: number; width: number; angle: number }> = [];
+    const geologicAxisBands: Array<{ x: number; y: number; width: number; fill: string }> = [];
+    const addGeologicLabel = (name: string, x: number, y: number, width: number, angle = 0) => {
+      const upright = normalizeRotation(angle * 180 / Math.PI) * Math.PI / 180;
+      geologicLabels.push({ name, x, y, width, angle: upright });
+    };
     const phylopicByKey = phylopicEnabled
       ? new Map(phylopicSilhouettes.map((silhouette) => [silhouette.key, silhouette]))
       : new Map();
@@ -8882,7 +8892,22 @@ export default function TreeCanvas({
       const needsVisibleRectSegments = !cachedRectTaxonomyBitmap && !cachedRectTaxonomyPaths && !cachedRectBasePaths;
 
       if (showTimeStripes) {
-        if (timeStripeStyle === "dashed") {
+        if (timeStripeStyle === "geologic-periods") {
+          for (const band of calendarAxis ? [] : geologicBands) {
+            const left = worldToScreenRect(camera, rectAxisDepthForBoundary(band.olderMa), 0).x;
+            const right = worldToScreenRect(camera, rectAxisDepthForBoundary(band.youngerMa), 0).x;
+            ctx.fillStyle = band.fill;
+            ctx.fillRect(left, 0, right - left, treeDrawBottom);
+            pushSceneRect(left, 0, right - left, treeDrawBottom, band.fill);
+            if (axisBarHeight > 0) {
+              geologicAxisBands.push({ x: left, y: treeDrawBottom, width: right - left, fill: band.fill });
+            }
+            const visibleLeft = Math.max(0, left);
+            const visibleRight = Math.min(renderSize.width, right);
+            addGeologicLabel(band.name, (visibleLeft + visibleRight) / 2,
+              treeDrawBottom + (axisBarHeight > 0 ? 8 : -11), visibleRight - visibleLeft);
+          }
+        } else if (timeStripeStyle === "dashed") {
           ctx.save();
           ctx.setLineDash([6, 6]);
           for (let index = 0; index < displayedRectScaleBoundaries.length; index += 1) {
@@ -11115,7 +11140,26 @@ export default function TreeCanvas({
       let spiralPlacedGenusLabelCount = 0;
       let spiralFirstGenusWorld: { x: number; y: number } | null = null;
 
-      if (showTimeStripes && timeStripeStyle === "bands") {
+      if (showTimeStripes && timeStripeStyle === "geologic-periods") {
+        const labelTheta = metrics.startTheta + 0.65;
+        for (const band of geologicBands) {
+          const inner = spiralOffsetForAge(band.olderMa, metrics);
+          const outer = spiralOffsetForAge(band.youngerMa, metrics);
+          ctx.fillStyle = band.fill;
+          drawSpiralRibbonScreenPath(ctx, camera, metrics.startTheta, metrics.startTheta + metrics.totalTheta, inner, outer, metrics);
+          pushScenePath(
+            () => svgSpiralRibbonScreenPath(camera, metrics.startTheta, metrics.startTheta + metrics.totalTheta, inner, outer, metrics, camera.scale),
+            undefined, undefined, band.fill,
+          );
+          if ((outer - inner) * camera.scale >= 16) {
+            const offset = (inner + outer) / 2;
+            const frame = spiralFrameAt(labelTheta, offset, metrics);
+            const point = spiralToScreen(frame);
+            addGeologicLabel(band.name, point.x, point.y, Math.min(125, frame.radius * camera.scale * 0.38),
+              Math.atan2(frame.tangentY, frame.tangentX) + camera.rotation);
+          }
+        }
+      } else if (showTimeStripes && timeStripeStyle === "bands") {
         const bandCount = Math.max(1, timeBoundaryValues.length - 1);
         for (let index = 0; index < timeBoundaryValues.length - 1; index += 1) {
           const younger = timeBoundaryValues[index];
@@ -12519,7 +12563,26 @@ export default function TreeCanvas({
         const center = { x: camera.translateX, y: camera.translateY };
         const stripeStartTheta = polarAngleStart + rotationAngle;
         const stripeEndTheta = stripeStartTheta + polarAngleSpan;
-        if (timeStripeStyle === "dashed") {
+        if (timeStripeStyle === "geologic-periods") {
+          const fullCircle = polarAngleSpan >= Math.PI * 2 - 1e-9;
+          const labelTheta = fullCircle ? -Math.PI / 2 : stripeStartTheta + polarAngleSpan / 2;
+          for (const band of geologicBands) {
+            const inner = circularRadiusForBoundary(band.olderMa) * camera.scale;
+            const outer = circularRadiusForBoundary(band.youngerMa) * camera.scale;
+            traceCircularRibbonPath(ctx, center.x, center.y, inner, outer, stripeStartTheta, stripeEndTheta);
+            ctx.fillStyle = band.fill;
+            ctx.fill();
+            pushScenePath(() => {
+              const arc = (start: number, end: number) => svgCircularRibbonPath(center.x, center.y, inner, outer, start, end);
+              return fullCircle ? `${arc(0, Math.PI)} ${arc(Math.PI, 2 * Math.PI)}` : arc(stripeStartTheta, stripeEndTheta);
+            }, undefined, undefined, band.fill);
+            const mid = (inner + outer) / 2;
+            if (outer - inner >= 16) {
+              addGeologicLabel(band.name, center.x + Math.cos(labelTheta) * mid, center.y + Math.sin(labelTheta) * mid,
+                Math.min(125, mid * Math.min(0.8, polarAngleSpan * 0.65)), labelTheta + Math.PI / 2);
+            }
+          }
+        } else if (timeStripeStyle === "dashed") {
           ctx.save();
           ctx.setLineDash([6, 6]);
           for (let index = 0; index < displayedCircularScaleBoundaries.length; index += 1) {
@@ -16092,6 +16155,32 @@ export default function TreeCanvas({
         }
         ctx.restore();
       }
+    }
+    for (const band of geologicAxisBands) {
+      ctx.fillStyle = band.fill;
+      ctx.fillRect(band.x, band.y, band.width, 16);
+      pushSceneRect(band.x, band.y, band.width, 16, band.fill);
+    }
+    if (geologicLabels.length > 0) {
+      ctx.save();
+      ctx.font = "11px Arial";
+      ctx.fillStyle = "#263241";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const label of geologicLabels) {
+        const width = ctx.measureText(label.name).width;
+        const halfX = (width * Math.abs(Math.cos(label.angle)) + 11 * Math.abs(Math.sin(label.angle))) / 2;
+        const halfY = (width * Math.abs(Math.sin(label.angle)) + 11 * Math.abs(Math.cos(label.angle))) / 2;
+        if (width + 8 > label.width || label.x - halfX < 0 || label.x + halfX > renderSize.width
+          || label.y - halfY < 0 || label.y + halfY > renderSize.height) continue;
+        ctx.save();
+        ctx.translate(label.x, label.y);
+        ctx.rotate(label.angle);
+        ctx.fillText(label.name, 0, 0);
+        ctx.restore();
+        pushSceneText(label.name, label.x, label.y, "#263241", 11, "Arial", "middle", label.angle, undefined, "middle");
+      }
+      ctx.restore();
     }
     flushPhyloPicImages();
     ctx.save();

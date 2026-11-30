@@ -9,7 +9,8 @@ import type { TreeModel } from "../types/tree";
 import { TAXONOMY_RANKS, type TaxonomyTipRanks } from "../types/taxonomy";
 import { deriveActiveTaxonomyRanks, derivePresentTaxonomyRanks } from "./taxonomyActiveRanks";
 import type { LayoutOrder, ViewMode, ZoomAxisMode } from "../types/tree";
-import type { NodeErrorBarStyle, TaxonomyOverlayStyle, TaxonomyRankDisplayMode, TimeStripeStyle } from "../components/treeCanvasTypes";
+import { TIME_STRIPE_STYLES, type NodeErrorBarStyle, type TaxonomyOverlayStyle, type TaxonomyRankDisplayMode, type TimeStripeStyle } from "../components/treeCanvasTypes";
+import { normalizeGeologicBandOpacity } from "./geologicPeriods";
 
 export type SharedSubtreeTaxonomyEntry = {
   name: string;
@@ -171,6 +172,7 @@ function parseSharedFigureStyles(raw: unknown, viewMode: unknown): FigureStyleSe
       current.showScaleBar = coerceBoolean(source.showScaleBar, true);
       current.showScaleBarLabels = coerceBoolean(source.showScaleBarLabels, true);
       current.showTimeGuideLabels = coerceBoolean(source.showTimeGuideLabels, false);
+      current.geologicBandOpacity = normalizeGeologicBandOpacity(source.geologicBandOpacity);
       current.showPartialRadialScaleBar = coerceBoolean(source.showPartialRadialScaleBar, true);
       current.calendarAxis = coerceBoolean(source.calendarAxis, false);
       if (typeof source.calendarRootYear === "number" && Number.isFinite(source.calendarRootYear)
@@ -251,7 +253,7 @@ function parseSharedSubtreeVisualPayload(raw: unknown): SharedSubtreeVisualPaylo
     showTimeStripes: coerceBoolean(source.showTimeStripes, true),
     timeAxisScale: coerceEnum(source.timeAxisScale, ["linear", "log"] as const, "linear"),
     timeAxisLogBase: coerceTimeAxisLogBase(source.timeAxisLogBase),
-    timeStripeStyle: coerceEnum(source.timeStripeStyle, ["bands", "age-gradient", "dashed"] as const, "bands"),
+    timeStripeStyle: coerceEnum(source.timeStripeStyle, TIME_STRIPE_STYLES, "bands"),
     timeStripeLineWeight: coerceFiniteNumber(source.timeStripeLineWeight, 1.1),
     showScaleBars: coerceBoolean(source.showScaleBars, true),
     showCladogram: coerceBoolean(source.showCladogram, false),

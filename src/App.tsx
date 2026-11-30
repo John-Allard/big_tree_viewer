@@ -7,7 +7,7 @@ import TreeCanvas from "./components/TreeCanvas";
 import TreeComparisonCanvas, { type TreeComparisonCameraState } from "./components/TreeComparisonCanvas";
 import TreeStatisticsView from "./components/TreeStatisticsView";
 import { computeGenusBlocks, computeOrderedLeaves } from "./components/treeCanvasCache";
-import type { NodeErrorBarStyle, TaxonomyOverlayStyle, TaxonomyRankDisplayMode, TimeStripeStyle } from "./components/treeCanvasTypes";
+import { isTimeStripeStyle, type NodeErrorBarStyle, type TaxonomyOverlayStyle, type TaxonomyRankDisplayMode, type TimeStripeStyle } from "./components/treeCanvasTypes";
 import { extractGenusToken, serializeSubtreeToNewick } from "./components/treeCanvasUtils";
 import { computeTreeStatistics } from "./lib/treeStatistics";
 import { buildMetadataTipTableLegend, metadataLegendPosition as normalizeMetadataLegendPosition, normalizeMetadataLegendComponents, normalizeMetadataLegendPlacement, type MetadataLegendComponents, type MetadataLegendPlacement, type MetadataLegendPosition, type MetadataLegendSection } from "./lib/metadataLegend";
@@ -134,6 +134,7 @@ import {
 import type { WorkerTreePayload } from "./types/tree";
 import { parseMetadataDate } from "./lib/metadataDates";
 import { inferCalendarRootYear } from "./lib/calendarAxis";
+import { geologicPeriodBands, GEOLOGIC_PERIOD_ATTRIBUTION, normalizeGeologicBandOpacity } from "./lib/geologicPeriods";
 import { buildMetadataCollapseGroups } from "./lib/metadataCollapse";
 import { buildMetadataTipDisplayLabels, buildMetadataTaxIdTips, buildMetadataTaxonomyMap, inferMetadataTaxonomyRankColumns, metadataDisplayNameCacheKey } from "./lib/metadataMapping";
 import { canParseTreeInline, parseTreePayload } from "./lib/treeParser";
@@ -2141,6 +2142,8 @@ export default function App() {
   const [showCircularCenterRadialScaleBar, setShowCircularCenterRadialScaleBar] = useState(DEFAULT_SHOW_CIRCULAR_CENTER_RADIAL_SCALE_BAR);
   const [spiralTurns, setSpiralTurns] = useState(DEFAULT_SPIRAL_TURNS);
   const [timeStripeStyle, setTimeStripeStyle] = useState<TimeStripeStyle>(DEFAULT_TIME_STRIPE_STYLE);
+  const [geologicReminderDismissed, setGeologicReminderDismissed] = useState(false);
+  const [geologicCaptionVisible, setGeologicCaptionVisible] = useState(false);
   const [timeStripeLineWeight, setTimeStripeLineWeight] = useState(DEFAULT_TIME_STRIPE_LINE_WEIGHT);
   const [showTipLabels, setShowTipLabels] = useState(true);
   const [alignTipLabels, setAlignTipLabels] = useState(false);
@@ -2599,6 +2602,14 @@ export default function App() {
   }, [order, taxonomyCollapseActiveRank, taxonomyMap, tree]);
   const viewTree = collapsedTaxonomyView?.tree ?? tree;
   const cladogramActive = showCladogram && viewMode !== "spiral" && !(comparisonEnabled && comparisonTree);
+  const geologicPeriodsAvailable = !!viewTree?.isUltrametric && viewTree.rootAge > 0
+    && !(viewMode === "rectangular" && timeAxisScale === "linear"
+      && figureStyles.scale.calendarAxis === true && Number.isFinite(figureStyles.scale.calendarRootYear));
+  const geologicBandOpacity = normalizeGeologicBandOpacity(figureStyles.scale.geologicBandOpacity);
+  const showGeologicReminder = geologicPeriodsAvailable && timeStripeStyle === "geologic-periods"
+    && showScaleBars && showTimeStripes && !cladogramActive && !(comparisonEnabled && comparisonTree)
+    && !geologicReminderDismissed;
+  const showPhyloPicReminder = phylopicEnabled && phylopicSilhouettes.length > 0 && !phylopicReminderDismissed;
   const viewTreeStatistics = useMemo(
     () => viewTree ? computeTreeStatistics(viewTree) : null,
     [viewTree],
@@ -2975,7 +2986,7 @@ export default function App() {
     if (typeof visual.showTimeStripes === "boolean") {
       setShowTimeStripes(visual.showTimeStripes);
     }
-    if (visual.timeStripeStyle === "age-gradient" || visual.timeStripeStyle === "dashed" || visual.timeStripeStyle === "bands") {
+    if (isTimeStripeStyle(visual.timeStripeStyle)) {
       setTimeStripeStyle(visual.timeStripeStyle);
     }
     if (typeof visual.timeStripeLineWeight === "number" && Number.isFinite(visual.timeStripeLineWeight)) {
@@ -5141,7 +5152,7 @@ export default function App() {
     );
     setSpiralTurns(settings.spiralTurns);
     setShowTimeStripes(settings.showTimeStripes);
-    setTimeStripeStyle(settings.timeStripeStyle === "age-gradient" || settings.timeStripeStyle === "dashed" ? settings.timeStripeStyle : "bands");
+    setTimeStripeStyle(isTimeStripeStyle(settings.timeStripeStyle) ? settings.timeStripeStyle : DEFAULT_TIME_STRIPE_STYLE);
     setTimeStripeLineWeight(settings.timeStripeLineWeight);
     setTimeAxisScale(settings.timeAxisScale);
     setTimeAxisLogBase(settings.timeAxisLogBase);
@@ -8015,7 +8026,7 @@ export default function App() {
       },
       setShowCircularCenterRadialScaleBar,
       setSpiralTurnsForTest: setSpiralTurns,
-      setTimeStripeStyle: (value: "bands" | "dashed") => setTimeStripeStyle(value),
+      setTimeStripeStyle,
       setTimeAxisScale,
       setTimeAxisLogBase,
       setTimeStripeLineWeight,
@@ -9652,8 +9663,47 @@ export default function App() {
                               <option value="bands">Shaded bands</option>
                               <option value="age-gradient">Old-to-young gradient</option>
                               <option value="dashed">Dashed guides</option>
+                              <option value="geologic-periods" title="For ultrametric trees with branch lengths in millions of years before present." disabled={!geologicPeriodsAvailable}>Geologic periods (Ma)</option>
                             </select>
                           </label>
+                          {timeStripeStyle === "geologic-periods" ? (
+                            <>
+                              <label title="Adjust the colored bands without changing their labels or the numeric scale.">
+                                Band opacity
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  value={Math.round(geologicBandOpacity * 100)}
+                                  aria-valuetext={`${Math.round(geologicBandOpacity * 100)}%`}
+                                  disabled={!geologicPeriodsAvailable}
+                                  onChange={event => updateFigureStyle("scale", "geologicBandOpacity", event.target.valueAsNumber / 100)}
+                                />
+                              </label>
+                              <div className="figure-style-value">{Math.round(geologicBandOpacity * 100)}%</div>
+                              <details className="geologic-period-key">
+                                <summary>Geologic period key</summary>
+                                <ul>
+                                  {geologicPeriodBands(viewTree?.rootAge ?? 0, geologicBandOpacity).map(band => (
+                                    <li key={band.name}>
+                                      <span className="geologic-period-swatch" style={{ backgroundColor: band.fill }} aria-hidden="true" />
+                                      <span>{band.name}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                                <div className="figure-style-value">
+                                  <a href="https://stratigraphy.org/chart/" target="_blank" rel="noreferrer">ICS chart 2026/06</a>
+                                  {" · "}<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
+                                </div>
+                                {geologicReminderDismissed && geologicPeriodsAvailable ? (
+                                  <button type="button" className="text-link-button" onClick={() => {
+                                    setGeologicReminderDismissed(false);
+                                    setGeologicCaptionVisible(true);
+                                  }}>Show attribution reminder</button>
+                                ) : null}
+                              </details>
+                            </>
+                          ) : null}
                           {timeStripeStyle === "dashed" ? (
                             <>
                               <label>
@@ -11526,43 +11576,75 @@ export default function App() {
             </span>
           </div>
         ) : null}
-        {phylopicEnabled && phylopicSilhouettes.length > 0 && !phylopicReminderDismissed ? (
-          <div className="phylopic-attribution-reminder">
-            <button
-              type="button"
-              className="phylopic-attribution-close"
-              aria-label="Dismiss PhyloPic attribution reminder"
-              onClick={() => setPhyloPicReminderDismissed(true)}
-            >
-              ×
-            </button>
-            <strong>{phylopicCaption ? "PhyloPic attribution required" : "PhyloPic silhouettes in use"}</strong>
-            <span>
-              {phylopicCaption
-                ? "Include the generated attribution caption if you use this figure."
-                : "No attribution caption is required for the current silhouettes because their stored licenses are CC0 or Public Domain Mark."}
-            </span>
-            <button
-              type="button"
-              className="text-link-button"
-              onClick={() => {
-                setTaxonomyOpen(true);
-                setPhyloPicOpen(true);
-                setPhyloPicCaptionVisible((visible) => !visible);
-              }}
-            >
-              {phylopicCaptionVisible ? "Hide caption" : "Open caption"}
-            </button>
-            {phylopicCaptionVisible ? (
-              phylopicCaption ? (
-                <textarea className="phylopic-attribution-caption" readOnly value={phylopicCaption} />
-              ) : (
-                <>
-                  <p className="phylopic-attribution-caption-note">
-                    No attribution is required for the current silhouettes.
-                  </p>
-                </>
-              )
+        {showPhyloPicReminder || showGeologicReminder ? (
+          <div className="figure-attribution-stack">
+            {showGeologicReminder ? (
+              <div className="phylopic-attribution-reminder" role="region" aria-label="Geologic periods attribution">
+                <button
+                  type="button"
+                  className="phylopic-attribution-close"
+                  aria-label="Dismiss geologic period attribution reminder"
+                  onClick={() => {
+                    setGeologicReminderDismissed(true);
+                    setGeologicCaptionVisible(false);
+                  }}
+                >
+                  ×
+                </button>
+                <strong>Geologic periods attribution</strong>
+                <span>Credit the ICS chart in your figure caption.</span>
+                <button
+                  type="button"
+                  className="text-link-button"
+                  aria-expanded={geologicCaptionVisible}
+                  onClick={() => setGeologicCaptionVisible(visible => !visible)}
+                >
+                  {geologicCaptionVisible ? "Hide caption" : "Open caption"}
+                </button>
+                {geologicCaptionVisible ? (
+                  <textarea className="phylopic-attribution-caption" aria-label="Geologic periods attribution caption" readOnly value={GEOLOGIC_PERIOD_ATTRIBUTION} />
+                ) : null}
+              </div>
+            ) : null}
+            {showPhyloPicReminder ? (
+              <div className="phylopic-attribution-reminder">
+                <button
+                  type="button"
+                  className="phylopic-attribution-close"
+                  aria-label="Dismiss PhyloPic attribution reminder"
+                  onClick={() => setPhyloPicReminderDismissed(true)}
+                >
+                  ×
+                </button>
+                <strong>{phylopicCaption ? "PhyloPic attribution required" : "PhyloPic silhouettes in use"}</strong>
+                <span>
+                  {phylopicCaption
+                    ? "Include the generated attribution caption if you use this figure."
+                    : "No attribution caption is required for the current silhouettes because their stored licenses are CC0 or Public Domain Mark."}
+                </span>
+                <button
+                  type="button"
+                  className="text-link-button"
+                  onClick={() => {
+                    setTaxonomyOpen(true);
+                    setPhyloPicOpen(true);
+                    setPhyloPicCaptionVisible((visible) => !visible);
+                  }}
+                >
+                  {phylopicCaptionVisible ? "Hide caption" : "Open caption"}
+                </button>
+                {phylopicCaptionVisible ? (
+                  phylopicCaption ? (
+                    <textarea className="phylopic-attribution-caption" readOnly value={phylopicCaption} />
+                  ) : (
+                    <>
+                      <p className="phylopic-attribution-caption-note">
+                        No attribution is required for the current silhouettes.
+                      </p>
+                    </>
+                  )
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}

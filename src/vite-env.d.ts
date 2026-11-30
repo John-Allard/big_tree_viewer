@@ -46,7 +46,7 @@ declare global {
       setUseAutoCircularCenterScaleAngle: (enabled: boolean) => void;
       setShowCircularCenterRadialScaleBar: (visible: boolean) => void;
       setSpiralTurnsForTest: (turns: number) => void;
-      setTimeStripeStyle: (value: "bands" | "dashed") => void;
+      setTimeStripeStyle: (value: import("./components/treeCanvasTypes").TimeStripeStyle) => void;
       setTimeAxisScale: (value: TimeAxisScale) => void;
       setTimeAxisLogBase: (value: number) => void;
       setTimeStripeLineWeight: (value: number) => void;

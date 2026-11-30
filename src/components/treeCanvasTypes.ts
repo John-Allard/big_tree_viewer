@@ -15,7 +15,12 @@ import type { TaxonomyCollapseRank, TaxonomyMapPayload, TaxonomyRank } from "../
 import type { HoverInfo, LayoutOrder, TreeModel, ViewMode, ZoomAxisMode } from "../types/tree";
 import type { MetadataLegendPlacement, MetadataLegendPosition, MetadataLegendSection } from "../lib/metadataLegend";
 
-export type TimeStripeStyle = "bands" | "age-gradient" | "dashed";
+export const TIME_STRIPE_STYLES = ["bands", "age-gradient", "dashed", "geologic-periods"] as const;
+export type TimeStripeStyle = typeof TIME_STRIPE_STYLES[number];
+
+export function isTimeStripeStyle(value: unknown): value is TimeStripeStyle {
+  return TIME_STRIPE_STYLES.some(style => style === value);
+}
 export type TaxonomyOverlayStyle = "ribbons" | "strands";
 export type NodeErrorBarStyle = "rectangle" | "capped-line";
 export type TaxonomyRankDisplayMode = "hidden" | "label-only" | "ribbon";
