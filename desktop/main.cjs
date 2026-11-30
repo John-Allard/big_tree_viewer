@@ -794,6 +794,7 @@ function installApplicationMenu({ allowNewWindow = !automationMode } = {}) {
         { label: "Connect an AI Agent...", click: () => void showAgentConnectionDialog() },
         { label: "Big Tree Viewer Website", click: () => void shell.openExternal("https://bigtreeviewer.net/") },
         { label: "Learn More", click: () => void shell.openExternal("https://bigtreeviewer.net/#about") },
+        { label: "Preprint", click: () => void shell.openExternal("https://arxiv.org/abs/2611.30920") },
         ...(process.platform === "darwin" ? [] : [
           { type: "separator" },
           { label: "About Big Tree Viewer", click: () => void showAboutDialog() },
