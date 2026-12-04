@@ -67,10 +67,10 @@ for (const tipCount of [1_000, 500_000, 1_000_000, 1_048_576]) {
       return `(${clade(start, half, depth + 1)},${clade(start + half, count - half, depth + 1)}):1`;
     };
     const tree = `${clade(0, tipCount)};`;
-    await page.locator('input[type="file"]').first().setInputFiles({
+    await page.locator('input[type="file"][accept*=".btvsession"]').setInputFiles({
       name: "deep-zoom.nwk", mimeType: "text/plain", buffer: Buffer.from(tree),
     });
-    await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
+    await page.waitForFunction(count => window.__BIG_TREE_VIEWER_APP_TEST_INTERNAL__?.leafNodes.length === count, tipCount);
     await page.evaluate(() => {
       const app = window.__BIG_TREE_VIEWER_APP_TEST__;
       app?.setViewMode("rectangular");
