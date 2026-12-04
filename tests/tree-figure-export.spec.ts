@@ -24,7 +24,7 @@ test("radial figure preserves visible period, time and taxonomy labels at the li
       this: CanvasRenderingContext2D, ...args: Parameters<typeof fillText>
     ) {
       const [text] = args;
-      if (this.fillStyle === "#263241" || this.fillStyle === "#6b7280" || /^(Alpha|Beta)$/i.test(text)) {
+      if (this.fillStyle === "#263241" || this.fillStyle === "#6b7280" || /^(Alpha|Beta|[abehlpt])$/i.test(text)) {
         if (this.canvas.isConnected) draws.live.push(JSON.stringify([this.fillStyle, text, this.font]));
         else if (this.canvas.width >= 1800) draws.export.push(JSON.stringify([this.fillStyle, text, this.font]));
       }
@@ -50,7 +50,18 @@ test("radial figure preserves visible period, time and taxonomy labels at the li
     await page.getByRole("button", { name: "Export", exact: true }).click();
     expect((await readFile((await (await download).path())!)).readUInt32BE(16)).toBe(1800);
     const exported = (await recordings.jsonValue()).export;
-    expect([...new Set(live)].filter(label => !exported.includes(label))).toEqual([]);
+    const exportedRuns = exported.map(line => JSON.parse(line) as [string, string, string]);
+    for (const label of new Set(live)) {
+      const [color, text, font] = JSON.parse(label) as [string, string, string];
+      if (!/^(Alpha|Beta)$/i.test(text)) {
+        expect(exported).toContain(label);
+        continue;
+      }
+      // The export curves ribbon text, drawing its glyphs at the original size.
+      const joined = exportedRuns.filter(([fill, , family]) => fill === color && family === font)
+        .map(([, value]) => value).join("");
+      expect(joined).toContain(text);
+    }
   }
 });
 
