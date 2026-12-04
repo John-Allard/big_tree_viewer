@@ -4371,6 +4371,7 @@ export default function TreeCanvas({
   useAutoCircularCenterScaleAngle,
   showCircularCenterRadialScaleBar,
   showTipLabels,
+  onTipLabelsNeedZoomChange,
   alignTipLabels,
   showGenusLabels,
   taxonomyEnabled,
@@ -4538,6 +4539,7 @@ export default function TreeCanvas({
   const phylopicImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const [phylopicImageLoadVersion, setPhyloPicImageLoadVersion] = useState(0);
   const renderDebugRef = useRef<Record<string, unknown> | null>(null);
+  const previousTipLabelsNeedZoomRef = useRef<boolean | null>(null);
   const taxonomyBlocksByOrderCacheRef = useRef<Partial<TaxonomyBlocksByOrder>>({});
   const taxonomyBlocksCacheKeyRef = useRef<{
     cache: RenderCache | null;
@@ -8739,6 +8741,7 @@ export default function TreeCanvas({
       taxonomyArcHitsRef.current = [];
       subtreeRibbonHitsRef.current = [];
     }
+    let tipLabelsNeedZoom = false;
     const renderDebug: Record<string, unknown> = {
       viewMode,
       order,
@@ -8849,6 +8852,7 @@ export default function TreeCanvas({
       const effectiveTipSpacingPx = camera.scaleY * (collapsedView?.effectiveLeafScale ?? 1);
       const tipLabelCueVisible = showTipLabels && effectiveTipSpacingPx > 1.45;
       const microTipLabelsVisible = showTipLabels && effectiveTipSpacingPx > 2.7;
+      tipLabelsNeedZoom = showTipLabels && !microTipLabelsVisible;
       const tipLabelsVisible = showTipLabels && effectiveTipSpacingPx > 4.2;
       const rectBranchStrokeAutoMultiplier = detailBranchThicknessMultiplier(
         effectiveTipSpacingPx,
@@ -11091,6 +11095,7 @@ export default function TreeCanvas({
         && spiralTipSpacingPx > SPIRAL_TIP_LABEL_VISIBILITY_SPACING_PX
         && spiralInterTurnGapPx >= spiralRequiredTipClearancePx
       );
+      tipLabelsNeedZoom = showTipLabels && !spiralTipLabelsVisible;
       const spiralTipLabelBandWidthPx = spiralTipLabelsVisible
         ? spiralNaturalTipLabelBandWidthPx
         : 0;
@@ -13288,6 +13293,7 @@ export default function TreeCanvas({
 
       const tipLabelCueVisible = showTipLabels && angularSpacingPx > 1.6;
       const microTipLabelsVisible = showTipLabels && angularSpacingPx > 2.9;
+      tipLabelsNeedZoom = showTipLabels && !microTipLabelsVisible;
       const tipLabelsVisible = showTipLabels && angularSpacingPx > 4.5;
       const tipFontSize = scaleLabelFontSize("tip", Math.max(6.5, Math.min(20, angularSpacingPx * 0.74)));
       const microTipFontSize = scaleLabelFontSize("tip", Math.max(4.2, Math.min(6.1, angularSpacingPx * 0.3)));
@@ -13387,39 +13393,54 @@ export default function TreeCanvas({
         ctx.font = fontSpec("tip", tipFontSize);
         ctx.fillStyle = "#111827";
         ctx.textBaseline = "middle";
-        for (let rangeIndex = 0; rangeIndex < visibleLeafRanges.length; rangeIndex += 1) {
-          const range = visibleLeafRanges[rangeIndex];
-          for (let index = range.startIndex; index < range.endIndex; index += 1) {
-            const node = orderedLeaves[index];
-            if (hiddenNodes[node]) {
-              continue;
+        const measureTipLabel = (node: number): void => {
+          if (hiddenNodes[node]) return;
+          const theta = polarThetaFor(layout.center, node);
+          const labelClearancePx = microTipLabelsVisible
+            ? metadataTipDecorationLabelClearancePx
+            : Math.max(8, metadataTipDecorationLabelClearancePx * 0.55);
+          const labelAnchorRadius = alignTipLabels
+            ? (microTipLabelsVisible ? tipLabelRadius : cueTipLabelRadius)
+            : axisDepth(tree.buffers.depth[node]) + labelClearancePx / Math.max(camera.scale, 1e-6);
+          const point = polarToCartesian(labelAnchorRadius, theta);
+          const screen = worldToScreenCircular(camera, point.x, point.y);
+          if (
+            screen.x < -circularTipVisibilityMargin ||
+            screen.x > renderSize.width + circularTipVisibilityMargin ||
+            screen.y < -circularTipVisibilityMargin ||
+            screen.y > renderSize.height + circularTipVisibilityMargin
+          ) {
+            return;
+          }
+          const text = displayTipLabelForView(node);
+          const width = ctx.measureText(text).width;
+          circularVisibleTipLabels.push({ node, theta, x: screen.x, y: screen.y, text, width });
+          maxVisibleTipLabelWidth = Math.max(maxVisibleTipLabelWidth, width);
+        };
+        if (alignTipLabels || fullyVisibleRadiusPx >= tipLabelVisibilityOuterRadiusPx) {
+          for (const range of visibleLeafRanges) {
+            for (let index = range.startIndex; index < range.endIndex; index += 1) {
+              measureTipLabel(orderedLeaves[index]);
             }
-            const theta = polarThetaFor(layout.center, node);
-            const labelAnchorRadius = alignTipLabels
-              ? (microTipLabelsVisible ? tipLabelRadius : cueTipLabelRadius)
-              : axisDepth(tree.buffers.depth[node])
-                + (
-                  (
-                    microTipLabelsVisible
-                      ? metadataTipDecorationLabelClearancePx
-                      : Math.max(8, metadataTipDecorationLabelClearancePx * 0.55)
-                  )
-                  / Math.max(camera.scale, 1e-6)
-                );
-            const point = polarToCartesian(labelAnchorRadius, theta);
-            const screen = worldToScreenCircular(camera, point.x, point.y);
-            if (
-              screen.x < -circularTipVisibilityMargin ||
-              screen.x > renderSize.width + circularTipVisibilityMargin ||
-              screen.y < -circularTipVisibilityMargin ||
-              screen.y > renderSize.height + circularTipVisibilityMargin
-            ) {
-              continue;
+          }
+        } else {
+          // Unaligned labels follow branch endpoints, not the outer circle.
+          const margin = circularTipVisibilityMargin + metadataTipDecorationLabelClearancePx
+            + Math.abs(figureStyles.tip.offsetPx);
+          const corners = [
+            screenToWorldCircular(camera, -margin, -margin),
+            screenToWorldCircular(camera, renderSize.width + margin, -margin),
+            screenToWorldCircular(camera, -margin, renderSize.height + margin),
+            screenToWorldCircular(camera, renderSize.width + margin, renderSize.height + margin),
+          ];
+          const xs = corners.map(point => point.x);
+          const ys = corners.map(point => point.y);
+          for (const segment of cache.circularTreeIndex.query(
+            layout, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys),
+          )) {
+            if (segment.kind === "stem" && tree.buffers.firstChild[segment.node] < 0) {
+              measureTipLabel(segment.node);
             }
-            const text = displayTipLabelForView(node);
-            const width = ctx.measureText(text).width;
-            circularVisibleTipLabels.push({ node, theta, x: screen.x, y: screen.y, text, width });
-            maxVisibleTipLabelWidth = Math.max(maxVisibleTipLabelWidth, width);
           }
         }
       }
@@ -16324,6 +16345,10 @@ export default function TreeCanvas({
       }
     }
     renderDebugRef.current = renderDebug;
+    if (!isOverrideRender && tipLabelsNeedZoom !== previousTipLabelsNeedZoomRef.current) {
+      previousTipLabelsNeedZoomRef.current = tipLabelsNeedZoom;
+      onTipLabelsNeedZoomChange?.(tipLabelsNeedZoom);
+    }
     drawHoverHighlightOverlay();
     timing.totalMs = performance.now() - drawStartTime;
     renderDebug.timing = timing;
@@ -16462,6 +16487,7 @@ export default function TreeCanvas({
     showBootstrapLabels,
     showCircularCenterRadialScaleBar,
     showTipLabels,
+    onTipLabelsNeedZoomChange,
     showGenusLabels,
     showIntermediateScaleTicks,
     showInternalNodeLabels,

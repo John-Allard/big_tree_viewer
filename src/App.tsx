@@ -673,6 +673,64 @@ function looksLikeBinomialSpeciesName(name: string): boolean {
     && !/\d/.test(species);
 }
 
+function hasTipNamesSuitableForAutomaticGrouping(tree: TreeModel): boolean {
+  const tipCount = tree.leafNodes.length;
+  const sampleSize = Math.min(tipCount, 64);
+  if (sampleSize < 2) return false;
+  // Automatic display needs stronger evidence than manual grouping. Accession
+  // prefixes (e.g. RS_GCF) and gene symbols can still be grouped on request.
+  const binomial = /^[\p{Lu}\p{Ll}]\p{Ll}+[_\s]+\p{Ll}+(?:-\p{Ll}+)*(?=$|[_\s])/u;
+  const assemblyAccession = /^(?:(?:GB|RS)[_\s]+)?GC[AF][ _]+\d/i;
+  let matches = 0;
+  const windowSize = tipCount <= sampleSize ? sampleSize : 8;
+  const windowCount = sampleSize / windowSize;
+  for (let index = 0; index < sampleSize; index++) {
+    // Sample names across the tree, independent of the prefix coverage check.
+    const windowStart = windowCount === 1 ? 0
+      : Math.floor(Math.floor(index / windowSize) * (tipCount - windowSize) / (windowCount - 1));
+    const tipIndex = windowStart + index % windowSize;
+    const name = (tree.names[tree.leafNodes[tipIndex]] ?? "").trim().normalize("NFC");
+    if (!assemblyAccession.test(name) && binomial.test(name)) matches++;
+  }
+  return matches >= Math.ceil(sampleSize * 0.75);
+}
+
+function scanForDominantTipGroupPrefix(tree: TreeModel): () => boolean | undefined {
+  const { leafNodes, names } = tree;
+  const threshold = Math.ceil(leafNodes.length / 2);
+  const counters = new Map<string, number>();
+  let index = 0;
+  let verifying = false;
+  return () => {
+    // A half-or-more prefix survives elimination of triples of distinct
+    // prefixes. Verify those two candidates without a tree-sized count map.
+    for (let remaining = 4096; remaining > 0; remaining--) {
+      if (index === leafNodes.length) {
+        if (verifying || counters.size === 0) return false;
+        for (const prefix of counters.keys()) counters.set(prefix, 0);
+        verifying = true;
+        index = 0;
+      }
+      const prefix = extractGenusToken(names[leafNodes[index++]] ?? "");
+      if (prefix === null) continue;
+      const count = counters.get(prefix);
+      if (count !== undefined) {
+        if (count + 1 >= threshold) return true;
+        counters.set(prefix, count + 1);
+      } else if (!verifying && counters.size < 2) {
+        if (threshold === 1) return true;
+        counters.set(prefix, 1);
+      } else if (!verifying) {
+        for (const [candidate, weight] of counters) {
+          if (weight === 1) counters.delete(candidate);
+          else counters.set(candidate, weight - 1);
+        }
+      }
+    }
+    return undefined;
+  };
+}
+
 function looksLikeSingleTokenTaxonName(name: string): boolean {
   const normalized = name
     .trim()
@@ -2154,8 +2212,15 @@ export default function App() {
   const [geologicCaptionVisible, setGeologicCaptionVisible] = useState(false);
   const [timeStripeLineWeight, setTimeStripeLineWeight] = useState(DEFAULT_TIME_STRIPE_LINE_WEIGHT);
   const [showTipLabels, setShowTipLabels] = useState(true);
+  const [tipLabelsNeedZoom, setTipLabelsNeedZoom] = useState(false);
+  const [comparisonTipLabelsNeedZoom, setComparisonTipLabelsNeedZoom] = useState(false);
   const [alignTipLabels, setAlignTipLabels] = useState(false);
-  const [showGenusLabels, setShowGenusLabels] = useState(true);
+  const [showGenusLabels, setGenusLabelsVisible] = useState(false);
+  const pendingAutoGenusLabelsTreeRef = useRef<TreeModel | null>(null);
+  const setShowGenusLabels = useCallback((visible: boolean): void => {
+    pendingAutoGenusLabelsTreeRef.current = null;
+    setGenusLabelsVisible(visible);
+  }, []);
   const [showInternalNodeLabels, setShowInternalNodeLabels] = useState(false);
   const [showBootstrapLabels, setShowBootstrapLabels] = useState(false);
   const [showNodeHeightLabels, setShowNodeHeightLabels] = useState(false);
@@ -2609,6 +2674,9 @@ export default function App() {
     };
   }, [order, taxonomyCollapseActiveRank, taxonomyMap, tree]);
   const viewTree = collapsedTaxonomyView?.tree ?? tree;
+  const showTipLabelsZoomHint = Boolean(viewTree && showTipLabels
+    && (comparisonEnabled && comparisonTree ? comparisonTipLabelsNeedZoom : tipLabelsNeedZoom));
+  const tipLabelsZoomHelp = "The view is too far zoomed out for tip labels to be readable. Zoom in and they will appear automatically.";
   const tipGroupLabelsDisabledReason = comparisonEnabled && comparisonTree
     ? "Tip group ribbons are not shown in comparison mode."
     : taxonomyEnabled ? "Turn off taxonomy overlays to show genus/group labels." : undefined;
@@ -2955,7 +3023,7 @@ export default function App() {
     setTaxonomyColorRootRank(visual.taxonomyColorRootRank);
     setTaxonomyColorJitterRank(visual.taxonomyColorJitterRank);
     setBranchThicknessScale(visual.branchThicknessScale);
-  }, []);
+  }, [setShowGenusLabels]);
 
   const applyLaunchVisualSettings = useCallback((visual: BigTreeViewerLaunchPayload["visual"] | undefined): void => {
     if (!visual) {
@@ -3311,7 +3379,7 @@ export default function App() {
     if (typeof visual.metadataLabelOffsetYPx === "number" && Number.isFinite(visual.metadataLabelOffsetYPx)) {
       setMetadataLabelOffsetYPx(visual.metadataLabelOffsetYPx);
     }
-  }, []);
+  }, [setShowGenusLabels]);
 
   const addCladeRibbon = useCallback((node: number): void => {
     if (!tree || !Number.isInteger(node) || node < 0 || node >= tree.nodeCount || tree.buffers.firstChild[node] < 0) return;
@@ -3383,7 +3451,47 @@ export default function App() {
     if (taxonomyEnabled && showGenusLabels) {
       setShowGenusLabels(false);
     }
-  }, [showGenusLabels, taxonomyEnabled]);
+  }, [setShowGenusLabels, showGenusLabels, taxonomyEnabled]);
+
+  useEffect(() => {
+    if (!tree || taxonomyEnabled || pendingAutoGenusLabelsTreeRef.current !== tree) return;
+    let secondFrame = 0;
+    let cancelEvaluation: (() => void) | undefined;
+    let scan: ReturnType<typeof scanForDominantTipGroupPrefix> | undefined;
+    const evaluate = () => {
+      if (currentTreeRef.current !== tree || pendingAutoGenusLabelsTreeRef.current !== tree) return;
+      if (!scan && !hasTipNamesSuitableForAutomaticGrouping(tree)) {
+        pendingAutoGenusLabelsTreeRef.current = null;
+        return;
+      }
+      scan ??= scanForDominantTipGroupPrefix(tree);
+      const hasDominantPrefix = scan();
+      if (hasDominantPrefix === undefined) {
+        scheduleEvaluation();
+        return;
+      }
+      pendingAutoGenusLabelsTreeRef.current = null;
+      setGenusLabelsVisible(!hasDominantPrefix);
+    };
+    const scheduleEvaluation = () => {
+      if (typeof window.requestIdleCallback === "function") {
+        const request = window.requestIdleCallback(evaluate);
+        cancelEvaluation = () => window.cancelIdleCallback(request);
+      } else {
+        const request = window.setTimeout(evaluate, 0);
+        cancelEvaluation = () => window.clearTimeout(request);
+      }
+    };
+    // Paint the new tree with grouping off before doing any automatic label work.
+    const firstFrame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(scheduleEvaluation);
+    });
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      window.cancelAnimationFrame(secondFrame);
+      cancelEvaluation?.();
+    };
+  }, [taxonomyEnabled, tree, visualResetRequest]);
 
   useEffect(() => {
     if (typeof document === "undefined" || activeLabelStylePopover === null) {
@@ -4262,8 +4370,9 @@ export default function App() {
     // New raw trees get their own label defaults; saved views can override them.
     setCustomCladeRibbons(normalizeCustomCladeRibbons(pendingCustomCladeRibbonsRef.current, nextTree.nodeCount));
     pendingCustomCladeRibbonsRef.current = [];
-    setShowGenusLabels(pendingGenusLabelsOverrideRef.current
-      ?? nextTree.leafNodes.some((node) => extractGenusToken(nextTree.names[node] || "") !== null));
+    const genusLabelsOverride = pendingGenusLabelsOverrideRef.current;
+    setGenusLabelsVisible(genusLabelsOverride ?? false);
+    pendingAutoGenusLabelsTreeRef.current = genusLabelsOverride === undefined ? nextTree : null;
     pendingGenusLabelsOverrideRef.current = undefined;
     currentTreeRef.current = nextTree;
     currentTreeSignatureRef.current = nextSignature;
@@ -4328,13 +4437,12 @@ export default function App() {
   }, []);
 
   const ensureWorker = useCallback((): Worker => {
-    if (workerRef.current) {
-      return workerRef.current;
-    }
-    const worker = new Worker(new URL("./workers/treeWorker.ts", import.meta.url), { type: "module" });
-    worker.addEventListener("message", handleWorkerMessage);
-    worker.addEventListener("error", handleWorkerError);
-    worker.addEventListener("messageerror", handleWorkerMessageError);
+    const worker = workerRef.current
+      ?? new Worker(new URL("./workers/treeWorker.ts", import.meta.url), { type: "module" });
+    // A dev-server refresh can replace these callbacks without replacing the worker.
+    worker.onmessage = handleWorkerMessage;
+    worker.onerror = handleWorkerError;
+    worker.onmessageerror = handleWorkerMessageError;
     workerRef.current = worker;
     return worker;
   }, [handleWorkerError, handleWorkerMessage, handleWorkerMessageError]);
@@ -4351,11 +4459,7 @@ export default function App() {
   const parseText = useCallback(async (text: string, label: string, genusLabelsOverride?: boolean, ribbons?: CustomCladeRibbon[]): Promise<void> => {
     const request = ++treeParseRequestRef.current;
     if (pendingTreeParseRejecterRef.current && workerRef.current) {
-      const worker = workerRef.current;
-      worker.removeEventListener("message", handleWorkerMessage);
-      worker.removeEventListener("error", handleWorkerError);
-      worker.removeEventListener("messageerror", handleWorkerMessageError);
-      worker.terminate();
+      workerRef.current.terminate();
       workerRef.current = null;
     }
     pendingTreeParseRejecterRef.current?.(new Error("Tree parsing was superseded by another load request."));
@@ -4400,7 +4504,7 @@ export default function App() {
       ensureWorker().postMessage({ type: "parse-tree", text: normalizedText });
     }
     await parseDone;
-  }, [ensureWorker, handleParseResponse, handleWorkerError, handleWorkerMessage, handleWorkerMessageError]);
+  }, [ensureWorker, handleParseResponse]);
 
   const runTaxonomyWorker = useCallback((request:
     | { type: "download-taxonomy"; source?: TaxonomySource }
@@ -5321,7 +5425,7 @@ export default function App() {
     setMetadataLabelMinSpacingPx(settings.metadataLabelMinSpacingPx);
     setMetadataLabelOffsetXPx(settings.metadataLabelOffsetXPx);
     setMetadataLabelOffsetYPx(settings.metadataLabelOffsetYPx);
-  }, []);
+  }, [setShowGenusLabels]);
 
   const createSessionFileWriter = useCallback(async (): Promise<((blob: Blob) => Promise<boolean>) | null> => {
     if (typeof window === "undefined") {
@@ -7772,7 +7876,8 @@ export default function App() {
   const resetFigureStyles = useCallback((): void => {
     setFigureStyles(cloneDefaultFigureStyles());
     setShowTipLabels(true);
-    setShowGenusLabels(!taxonomyEnabled);
+    setGenusLabelsVisible(false);
+    pendingAutoGenusLabelsTreeRef.current = taxonomyEnabled ? null : tree;
     setShowInternalNodeLabels(false);
     setShowBootstrapLabels(false);
     setShowNodeHeightLabels(false);
@@ -7822,7 +7927,7 @@ export default function App() {
     setTipLabelMetadataColumn("");
     setActiveLabelStylePopover(null);
     setVisualResetRequest((current) => current + 1);
-  }, [taxonomyEnabled]);
+  }, [taxonomyEnabled, tree]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -8257,6 +8362,7 @@ export default function App() {
     searchResults,
     sessionLoading,
     selectViewMode,
+    setShowGenusLabels,
     showTipLabels,
     showBootstrapLabels,
     showGenusLabels,
@@ -8960,14 +9066,23 @@ export default function App() {
         <PanelSection title="Visual Options" isOpen={visualOpen} onToggle={() => setVisualOpen(!visualOpen)} tourId="visual">
           <div className="option-list">
             <div className="visual-option-row">
-              <label className="visual-option-checkbox" title="Show labels for terminal tips when there is enough screen space.">
-                <input
-                  type="checkbox"
-                  checked={showTipLabels}
-                  onChange={(event) => setShowTipLabels(event.target.checked)}
-                />
-                Show tip labels
-              </label>
+              <div className="visual-option-label-group">
+                <label className="visual-option-checkbox" title="Show labels for terminal tips when there is enough screen space.">
+                  <input
+                    type="checkbox"
+                    checked={showTipLabels}
+                    aria-describedby={showTipLabelsZoomHint ? "tip-labels-zoom-help" : undefined}
+                    onChange={(event) => setShowTipLabels(event.target.checked)}
+                  />
+                  Show tip labels
+                </label>
+                {showTipLabelsZoomHint ? (
+                  <>
+                    <span className="tip-label-zoom-hint" title={tipLabelsZoomHelp}>(Zoom in to see labels)</span>
+                    <span id="tip-labels-zoom-help" hidden>{tipLabelsZoomHelp}</span>
+                  </>
+                ) : null}
+              </div>
               <div className="visual-option-actions">
                 <LabelStyleSection
                   labelClass="tip"
@@ -9034,7 +9149,7 @@ export default function App() {
               </div>
             </div>
             <div className="visual-option-row">
-              <label className="visual-option-checkbox" title={disabledControlTitle(tipGroupLabelsDisabledReason) ?? "Add labeled ribbons for neighboring tips that share the same first word in their labels, such as a genus, gene family, or other identifier."}>
+              <label className="visual-option-checkbox" title={disabledControlTitle(tipGroupLabelsDisabledReason) ?? "Show a label for each group of tips that share the first part of their name before a space or underscore, such as a genus or another kind of identifier."}>
                 <input
                   type="checkbox"
                   checked={showGenusLabels}
@@ -11433,6 +11548,7 @@ export default function App() {
           useAutoCircularCenterScaleAngle={useAutoCircularCenterScaleAngle}
           showCircularCenterRadialScaleBar={showCircularCenterRadialScaleBar}
           showTipLabels={showTipLabels}
+          onTipLabelsNeedZoomChange={setTipLabelsNeedZoom}
           tipDisplayLabels={!taxonomyCollapseIsSynthetic ? metadataDerivedView.labels ?? undefined : undefined}
           metadataCollapsedNodes={!taxonomyCollapseIsSynthetic && !(comparisonEnabled && comparisonTree) ? metadataDerivedView.groups : undefined}
           alignTipLabels={alignTipLabels && (!cladogramActive || ultrametricCladogram)}
@@ -11559,6 +11675,7 @@ export default function App() {
             centerWidthScale={comparisonCenterWidthScale}
             zoomAxisMode={zoomAxisMode}
             showTipLabels={showTipLabels}
+            onTipLabelsNeedZoomChange={setComparisonTipLabelsNeedZoom}
             branchThicknessScale={branchThicknessScale}
             figureStyles={figureStyles}
             taxonomyEnabled={taxonomyEnabled}

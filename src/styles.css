@@ -2108,6 +2108,20 @@ button.secondary {
   font-size: 0.92rem;
 }
 
+.visual-option-label-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.6rem;
+  row-gap: 0.15rem;
+  min-width: 0;
+}
+
+.tip-label-zoom-hint {
+  color: #ad5015;
+  font-size: 0.75rem;
+}
+
 .visual-option-actions {
   display: flex;
   align-items: center;

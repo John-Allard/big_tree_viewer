@@ -87,6 +87,7 @@ export interface TreeCanvasProps {
   useAutoCircularCenterScaleAngle: boolean;
   showCircularCenterRadialScaleBar: boolean;
   showTipLabels: boolean;
+  onTipLabelsNeedZoomChange?: (needsZoom: boolean) => void;
   alignTipLabels: boolean;
   showGenusLabels: boolean;
   taxonomyEnabled: boolean;

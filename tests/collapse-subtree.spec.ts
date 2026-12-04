@@ -89,7 +89,7 @@ async function loadFixture(page: Page): Promise<void> {
   const previousSignature = await page.evaluate(() => (
     window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeSignature ?? null
   ));
-  await page.setInputFiles('input[type="file"]', TREE_PATH);
+  await page.locator('[data-tour="data"] input[type="file"]').setInputFiles(TREE_PATH);
   await page.waitForFunction((oldSignature) => {
     const state = window.__BIG_TREE_VIEWER_APP_TEST__?.getState();
     const names = window.__BIG_TREE_VIEWER_APP_TEST_INTERNAL__?.names ?? [];

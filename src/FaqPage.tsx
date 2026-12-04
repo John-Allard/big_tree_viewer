@@ -114,6 +114,10 @@ export default function FaqPage() {
                 strains, gene families, and other identifiers: put the shared
                 identifier first. This groups adjacent labels; it does not
                 validate taxonomy or combine groups in different parts of the tree.
+                The viewer enables this automatically when most sampled tip names
+                look like species binomials and no one prefix occurs on half or
+                more of the tips. For accession or gene identifiers, turn it on
+                manually to group by prefix.
               </p>
             </div>
           </article>

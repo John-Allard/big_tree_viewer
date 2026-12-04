@@ -20,6 +20,7 @@ interface TreeComparisonCanvasProps {
   centerWidthScale: number;
   zoomAxisMode: ZoomAxisMode;
   showTipLabels: boolean;
+  onTipLabelsNeedZoomChange?: (needsZoom: boolean) => void;
   branchThicknessScale: number;
   figureStyles: FigureStyleSettings;
   taxonomyEnabled: boolean;
@@ -284,6 +285,7 @@ export default function TreeComparisonCanvas(props: TreeComparisonCanvasProps) {
     centerWidthScale,
     zoomAxisMode,
     showTipLabels,
+    onTipLabelsNeedZoomChange,
     branchThicknessScale,
     figureStyles,
     taxonomyEnabled,
@@ -310,6 +312,7 @@ export default function TreeComparisonCanvas(props: TreeComparisonCanvasProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const renderDebugRef = useRef<Record<string, unknown> | null>(null);
+  const previousTipLabelsNeedZoomRef = useRef<boolean | null>(null);
   const hoverGeometryRef = useRef<ComparisonHoverGeometry | null>(null);
   const hoverTooltipRef = useRef<HTMLDivElement | null>(null);
   const hoverTooltipLabelRef = useRef<HTMLDivElement | null>(null);
@@ -595,6 +598,11 @@ export default function TreeComparisonCanvas(props: TreeComparisonCanvasProps) {
     const maxLeafCount = Math.max(comparison.primaryLeaves.length, comparison.comparisonLeaves.length);
     const pixelsPerTip = ((size.height - TOP_MARGIN - BOTTOM_MARGIN) * camera.zoom) / Math.max(1, maxLeafCount - 1);
     const labelsVisible = showTipLabels && pixelsPerTip >= 9;
+    const tipLabelsNeedZoom = showTipLabels && !labelsVisible;
+    if (tipLabelsNeedZoom !== previousTipLabelsNeedZoomRef.current) {
+      previousTipLabelsNeedZoomRef.current = tipLabelsNeedZoom;
+      onTipLabelsNeedZoomChange?.(tipLabelsNeedZoom);
+    }
     const labelSpaceProgress = showTipLabels ? Math.max(0, Math.min(1, (pixelsPerTip - 7) / 2)) : 0;
     const tipFontSize = Math.max(9, Math.min(15, 11 * figureStyles.tip.sizeScale));
     context.font = `${figureStyles.tip.italic ? "italic " : ""}${figureStyles.tip.bold ? "700 " : ""}${tipFontSize}px ${fontFamilyCss(figureStyles.tip.fontFamily)}`;
@@ -994,6 +1002,7 @@ export default function TreeComparisonCanvas(props: TreeComparisonCanvasProps) {
     primaryTree,
     screenY,
     showTipLabels,
+    onTipLabelsNeedZoomChange,
     showIncompatibleSplits,
     size.height,
     size.width,
