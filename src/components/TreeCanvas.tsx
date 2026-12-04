@@ -15348,7 +15348,6 @@ export default function TreeCanvas({
           }
         }
       }
-      let liveTaxonomyKeys: Set<string> | undefined;
       if (!isOverrideRender) {
         liveRadialTaxonomyLabelsRef.current = {
           camera: { ...camera },
@@ -15361,7 +15360,7 @@ export default function TreeCanvas({
         const dx = camera.translateX - live.camera.translateX;
         const dy = camera.translateY - live.camera.translateY;
         const labels = live.labels.map(label => translateScreenLabel(label, dx, dy));
-        liveTaxonomyKeys = new Set(labels.map(label => label.key!));
+        const liveTaxonomyKeys = new Set(labels.map(label => label.key!));
         const intervals = new Map<string, Array<{ start: number; end: number }>>();
         const labelIntervals = (label: ScreenLabel) => {
           if (!label.clipArc || label.theta === undefined) return [];
@@ -15377,7 +15376,7 @@ export default function TreeCanvas({
         }
         circularGenusLabels = [...labels, ...circularGenusLabels.filter(label => {
           if (!label.rank || !label.key) return true;
-          if (liveTaxonomyKeys!.has(label.key)) return false;
+          if (liveTaxonomyKeys.has(label.key)) return false;
           const liveX = label.x - dx, liveY = label.y - dy;
           if (taxonomyLabelResolutionScaleRef.current === 1
             && liveX >= visibleViewportLeftInset && liveX <= size.width && liveY >= 0 && liveY <= size.height) return false;
@@ -15407,7 +15406,7 @@ export default function TreeCanvas({
         const useCurvedText = Boolean(
           label.rank
           && label.clipArc
-          && (forceTaxonomyCurvatureForExportRef.current && !liveTaxonomyKeys?.has(label.key ?? "") || curvedTextShouldFollowArc(
+          && (forceTaxonomyCurvatureForExportRef.current || curvedTextShouldFollowArc(
             labelMetrics.width,
             label.fontSize ?? circularGenusBaseFontSize,
             curvedRadiusPx,
