@@ -8522,6 +8522,7 @@ export default function App() {
     showBootstrapLabels,
     showGenusLabels,
     showInternalNodeLabels,
+    showNodeHeightLabels,
     spiralTurns,
     timeStripeLineWeight,
     timeAxisScale,

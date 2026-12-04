@@ -890,7 +890,10 @@ test("circular vector SVG export preserves taxonomy and metadata annotations", a
   expect(svg).toContain("<svg");
   expect(svg).not.toContain("<image");
   expect(svg).toMatch(/<(path|line)/);
-  expect(svg).toMatch(/>(Chordata|Arthropoda|Mammalia|Insecta|Alpha|Beta)</);
+  const labels = await page.evaluate(markup => [...new DOMParser()
+    .parseFromString(markup, "image/svg+xml").querySelectorAll("text")]
+    .map(label => label.textContent).join(""), svg!);
+  expect(labels).toMatch(/Chordata|Arthropoda|Mammalia|Insecta/);
   expect(svg).toMatch(/>(Alpha one|Alpha two|Beta one|Beta two)</);
   expect(svg).toContain("stroke=\"#2563eb\"");
 });
