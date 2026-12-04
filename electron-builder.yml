@@ -24,6 +24,7 @@ fileAssociations:
       - btvsession
     name: Big Tree Viewer session
     description: Big Tree Viewer session
+    mimeType: application/vnd.bigtreeviewer.session
     role: Viewer
   - ext:
       - nwk

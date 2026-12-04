@@ -9,6 +9,7 @@ const { pathToFileURL } = require("node:url");
 const { agentClientEnvironment, agentClientRegistrationArguments, agentConnectionState, ensureAgentClientRegistration, findAgentClientCommand, genericAgentSetupInstructions, probeMcpLaunch, runAgentClientCommand } = require("./agent-client.cjs");
 const { showUpdateReadyDialog } = require("./update-ready-dialog.cjs");
 const { saveDesktopEnvironment } = require("./agent-environment.cjs");
+const { registerAppImageSessions } = require("./linux-session-association.cjs");
 
 const TREE_EXTENSIONS = new Set([
   ".btvsession", ".contree", ".dnd", ".mcc", ".mctree", ".newick", ".nex",
@@ -688,6 +689,26 @@ async function showDefaultApplicationHelp() {
       cancelId: 1,
     });
     if (result.response === 0) void shell.openExternal("ms-settings:defaultapps");
+    return;
+  }
+  const appImage = process.env.APPIMAGE;
+  if (appImage) {
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: "info",
+      title: "Set Big Tree Viewer as the Default",
+      message: "Open .btvsession files with Big Tree Viewer?",
+      detail: "This sets the default for saved Big Tree Viewer sessions only. If you move the AppImage, run this again from its new location.",
+      buttons: ["Set as Default", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (result.response !== 0) return;
+    try {
+      await registerAppImageSessions(appImage);
+      await dialog.showMessageBox(mainWindow, { type: "info", message: "Big Tree Viewer is now the default for .btvsession files." });
+    } catch (error) {
+      await dialog.showMessageBox(mainWindow, { type: "error", message: "Could not set the default session app.", detail: error.message });
+    }
     return;
   }
   await dialog.showMessageBox(mainWindow, {
