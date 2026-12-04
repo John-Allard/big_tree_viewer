@@ -9117,7 +9117,7 @@ export default function TreeCanvas({
             if (ordered.length < 2) {
               continue;
             }
-            const x = tree.buffers.depth[node];
+            const x = axisDepth(tree.buffers.depth[node]);
             const firstY = layout.center[ordered[0]];
             const lastY = layout.center[ordered[ordered.length - 1]];
             if (!lineIntersectsRect(x, firstY, x, lastY, minX, minY, maxX, maxY)) {
@@ -9144,8 +9144,8 @@ export default function TreeCanvas({
             if (parent < 0) {
               continue;
             }
-            const x1 = tree.buffers.depth[parent];
-            const x2 = tree.buffers.depth[node];
+            const x1 = axisDepth(tree.buffers.depth[parent]);
+            const x2 = axisDepth(tree.buffers.depth[node]);
             const y = layout.center[node];
             if (!lineIntersectsRect(x1, y, x2, y, minX, minY, maxX, maxY)) {
               continue;
@@ -9214,7 +9214,8 @@ export default function TreeCanvas({
               if (isTerminalRectConnector(tree, ownerNode)) {
                 continue;
               }
-              const x = tree.buffers.depth[ownerNode];
+              // The index has already projected this connector onto the time axis.
+              const x = segment.x1;
               forEachRectConnectorChildSpan(layout, children, ownerNode, (childNode, startY, endY) => {
                 if (coloredSegmentCount >= coloredSegmentBudget) {
                   return;
@@ -9259,7 +9260,7 @@ export default function TreeCanvas({
             if (children[node].length < 2) {
               continue;
             }
-            const x = tree.buffers.depth[node];
+            const x = axisDepth(tree.buffers.depth[node]);
             forEachRectConnectorChildSpan(layout, children, node, (childNode, startY, endY) => {
               if (coloredSegmentCount >= coloredSegmentBudget) {
                 return;
@@ -9288,8 +9289,8 @@ export default function TreeCanvas({
             if (parent < 0) {
               continue;
             }
-            const x1 = tree.buffers.depth[parent];
-            const x2 = tree.buffers.depth[node];
+            const x1 = axisDepth(tree.buffers.depth[parent]);
+            const x2 = axisDepth(tree.buffers.depth[node]);
             const y = layout.center[node];
             if (!lineIntersectsRect(x1, y, x2, y, minX, minY, maxX, maxY)) {
               continue;
@@ -9401,9 +9402,9 @@ export default function TreeCanvas({
             }
             const parent = tree.buffers.parent[node];
             const y = layout.center[node];
-            const x = tree.buffers.depth[node];
+            const x = axisDepth(tree.buffers.depth[node]);
             if (parent >= 0) {
-              const x1 = tree.buffers.depth[parent];
+              const x1 = axisDepth(tree.buffers.depth[parent]);
               if (lineIntersectsRect(x1, y, x, y, minX, minY, maxX, maxY)) {
                 const start = worldToScreenRect(camera, x1, y);
                 const end = worldToScreenRect(camera, x, y);

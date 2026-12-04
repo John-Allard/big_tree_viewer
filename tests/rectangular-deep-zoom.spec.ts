@@ -10,6 +10,49 @@ test.use({
 });
 test.skip(({ browserName }) => browserName !== "chromium", "Chromium canvas rasterization regression");
 
+test("colored rectangular branches meet their connectors on the log time axis", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/?${new URLSearchParams({
+    btv_newick: "(((A:30,B:30)Pair:30,C:60)Target:40,(D:40,E:40)Other:60)Root;",
+    btv_view: "rectangular", btv_time_axis: "log", btv_scale_bars: "false",
+  })}`);
+  await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
+  const check = async (collapse: boolean) => page.evaluate(async collapse => {
+    const app = window.__BIG_TREE_VIEWER_APP_TEST__!;
+    let viewer = window.__BIG_TREE_VIEWER_CANVAS_TEST__!;
+    const names = window.__BIG_TREE_VIEWER_APP_TEST_INTERNAL__!.names!;
+    app.setShowTipLabels(false);
+    viewer.setManualBranchColor(names.indexOf("C"), "#ff0000");
+    if (collapse) viewer.setCollapsedNodeMode(names.indexOf("Other"), "minimize");
+    const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await settle();
+    viewer = window.__BIG_TREE_VIEWER_CANVAS_TEST__!;
+    viewer.setRectCamera({ scaleX: 9, scaleY: 800, translateX: 60, translateY: 0 });
+    const initial = viewer.getBranchScreenSegmentForTest(names.indexOf("C"))!;
+    viewer.setRectCamera({ translateY: 400 - initial.y2 + Number(viewer.getCamera()?.translateY ?? 0) });
+    await settle();
+    viewer = window.__BIG_TREE_VIEWER_CANVAS_TEST__!;
+    const target = viewer.getBranchScreenSegmentForTest(names.indexOf("Target"))!;
+    const child = viewer.getBranchScreenSegmentForTest(names.indexOf("C"))!;
+    const canvas = document.querySelector<HTMLCanvasElement>(".tree-canvas")!;
+    const context = canvas.getContext("2d")!;
+    const isRed = (x: number, y: number) => {
+      const pixels = context.getImageData(Math.round(x * devicePixelRatio) - 2, Math.round(y * devicePixelRatio) - 2, 5, 5).data;
+      return pixels.some((red, i) => i % 4 === 0 && red > 180 && pixels[i + 1] < 180 && pixels[i + 2] < 180);
+    };
+    const svg = new DOMParser().parseFromString(viewer.buildCurrentSvgForTest()!, "image/svg+xml");
+    const stem = [...svg.querySelectorAll('line[stroke="#ff0000"]')].some(line =>
+      line.getAttribute("y1") === line.getAttribute("y2") && Math.abs(Number(line.getAttribute("x1")) - target.x2) < 0.01);
+    const connector = [...svg.querySelectorAll('line[stroke="#ff0000"]')].some(line =>
+      line.getAttribute("x1") === line.getAttribute("x2") && Math.abs(Number(line.getAttribute("x1")) - target.x2) < 0.01);
+    return { visibleStem: isRed((child.x1 + child.x2) / 2, child.y2),
+      visibleConnector: isRed(target.x2, child.y2 + Math.sign(target.y2 - child.y2) * 10), stem, connector };
+  }, collapse);
+  for (const collapse of [false, true]) {
+    expect(await check(collapse)).toEqual({ visibleStem: true, visibleConnector: true, stem: true, connector: true });
+  }
+});
+
 for (const tipCount of [1_000, 500_000, 1_000_000, 1_048_576]) {
   test(`${tipCount} tips paint rectangular detail and reach circular tip-level detail`, async ({ page }) => {
     test.setTimeout(60_000);
