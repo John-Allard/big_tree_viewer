@@ -220,6 +220,14 @@ export type CameraState = RectCamera | CircularCamera;
 
 export type CollapsedNodeMode = "preserve-width" | "minimize";
 
+export interface TaxonomyPaletteAnchor {
+  rank: TaxonomyRank;
+  palette: TaxonomyColorPaletteKey;
+  customColorsKey: string;
+  preference: TaxonomyRank | "auto";
+  colors: Array<[string, string]>;
+}
+
 export interface TreeCanvasSessionState {
   camera: CameraState | null;
   viewportWidth?: number;
@@ -229,6 +237,7 @@ export interface TreeCanvasSessionState {
   manualBranchColors: Array<[number, string]>;
   manualSubtreeColors: Array<[number, string]>;
   taxonomyRootColors?: Array<[string, string]>;
+  taxonomyPaletteAnchor?: TaxonomyPaletteAnchor;
 }
 
 export interface GenusBlock {

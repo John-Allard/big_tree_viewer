@@ -105,6 +105,7 @@ export function deriveDefaultVisibleTaxonomyRanks(
 export function filterTaxonomyMapToRanks(
   taxonomyMap: TaxonomyMapPayload | null,
   includedRanks: readonly TaxonomyRank[],
+  preserveActiveRanks = false,
 ): TaxonomyMapPayload | null {
   if (!taxonomyMap) {
     return null;
@@ -136,7 +137,8 @@ export function filterTaxonomyMapToRanks(
   return {
     ...taxonomyMap,
     resolvedRanks: TAXONOMY_RANKS.filter((rank) => included.has(rank) && resolvedSource.includes(rank)),
-    activeRanks,
+    activeRanks: preserveActiveRanks ? ACTIVE_TAXONOMY_RANK_ORDER.filter(rank => activeRanks.includes(rank)
+      || (included.has(rank) && taxonomyMap.activeRanks.includes(rank) && tipRanks.some(tip => tip.ranks[rank]))) : activeRanks,
     tipRanks,
   };
 }

@@ -369,7 +369,7 @@ export function serializeSubtreeToNewick(tree: TreeModel, node: number): string 
     }
     const rawName = (tree.names[current] || "").trim().replace(/^['"]+|['"]+$/g, "");
     const safeName = quoteNewickName(rawName);
-    const label = /^[+-]?\d+(?:\.\d+)?$/.test(rawName) ? "" : safeName;
+    const label = children.length > 0 && /^[+-]?\d+(?:\.\d+)?$/.test(rawName) ? "" : safeName;
     const branch = includeLength ? `:${formatBranchLength(tree.buffers.branchLength[current])}` : "";
     if (children.length === 0) {
       return `${label}${branch}`;

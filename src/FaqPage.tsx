@@ -229,8 +229,12 @@ export default function FaqPage() {
                 <strong>Load Settings</strong> reads reusable display settings
                 from a session file and applies them to the tree that is already
                 open. It is useful when you want to reuse a visual style,
-                palette, label configuration, or export setup on a different
-                tree without replacing the current tree. <strong>Load
+                palette or label configuration without replacing the current
+                tree. It reuses saved taxonomy for matching tips and maps new
+                tips using the saved taxonomy source. Groups shared between the
+                trees keep their top-level colors. Manual branch colors,
+                collapsed clades, and subtree ribbons require the same rooted
+                topology. <strong>Load
                 Session</strong> loads the full saved session, including the
                 saved tree when the session contains one.
               </p>

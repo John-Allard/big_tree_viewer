@@ -3,7 +3,7 @@ import { gzip, gunzip, strFromU8, strToU8 } from "fflate";
 import { ChevronLeft, ChevronRight, ExternalLink, Maximize, Minimize } from "lucide-react";
 import CladeRibbonControls from "./components/CladeRibbonControls";
 import { buildMetadataCladeRibbons, normalizeCustomCladeRibbons, remapCladeRibbonsForTree, type CustomCladeRibbon } from "./lib/customCladeRibbons";
-import TreeCanvas from "./components/TreeCanvas";
+import TreeCanvas, { captureTaxonomyPaletteAnchor } from "./components/TreeCanvas";
 import TreeComparisonCanvas, { type TreeComparisonCameraState } from "./components/TreeComparisonCanvas";
 import TreeStatisticsView from "./components/TreeStatisticsView";
 import { computeGenusBlocks, computeOrderedLeaves } from "./components/treeCanvasCache";
@@ -14,6 +14,7 @@ import { buildMetadataTipTableLegend, metadataLegendPosition as normalizeMetadat
 import { DEFAULT_ULTRAMETRIC_CLADOGRAM_METHOD, DEFAULT_CLADOGRAM_LOG_STRENGTH, MIN_CLADOGRAM_LOG_STRENGTH, MAX_CLADOGRAM_LOG_STRENGTH, normalizeCladogramLogStrength, isUltrametricCladogramMethod, type UltrametricCladogramMethod } from "./lib/cladogram";
 import { computeTreeComparisonStatistics } from "./lib/treeComparisonStatistics";
 import { analyzeTreeComparisonTopology } from "./lib/treeComparisonTopology";
+import { combineSessionTaxonomy, matchSessionTree, remapSessionTaxonomy } from "./lib/sessionTreeMatch";
 import type { TaxonomyColorByRank } from "./lib/taxonomyBlocks";
 import {
   cloneDefaultFigureStyles,
@@ -1316,7 +1317,7 @@ const TUTORIAL_STEPS: Array<{
     id: "sessions",
     target: "sessions",
     title: "Save your work",
-    body: "Save Session writes a compressed .btvsession file containing the tree, metadata, settings, manual colors, collapsed clades, taxonomy mapping, and viewport. Load Settings applies reusable styling from a saved session to another tree.",
+    body: "Save Session writes a .btvsession file containing the tree, settings, and annotations. Load Settings keeps the current tree, reuses and completes taxonomy mappings, and carries over colors for groups in both trees.",
   },
 ];
 
@@ -2079,10 +2080,10 @@ function inferMetadataColorMode(table: ParsedMetadataTable, column: string): Met
   return metadataColumnLooksContinuous(table.rows, column) ? "continuous" : "categorical";
 }
 
-async function parseComparisonTree(text: string): Promise<TreeModel> {
+async function parseDetachedTree(text: string, description: string): Promise<TreeModel> {
   const normalizedText = normalizeImportedTreeText(text);
   if (!looksLikeTreeText(normalizedText)) {
-    throw new Error("The comparison file does not look like a Newick or NEXUS tree.");
+    throw new Error(`The ${description} does not look like a Newick or NEXUS tree.`);
   }
   if (canParseTreeInline(normalizedText)) {
     return buildTreeModel(parseTreePayload(normalizedText).payload);
@@ -2103,7 +2104,7 @@ async function parseComparisonTree(text: string): Promise<TreeModel> {
     });
     worker.addEventListener("error", (event) => {
       finish();
-      reject(new Error(event.message || "The comparison tree worker failed."));
+      reject(new Error(event.message || `Unable to parse the ${description}.`));
     });
     worker.postMessage({ type: "parse-tree", text: normalizedText });
   });
@@ -4252,9 +4253,7 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [taxonomyEnabled, taxonomyMap, viewMode]);
 
-  useEffect(() => {
-    const sessionPhyloPic = pendingSessionPhyloPicRef.current;
-    pendingSessionPhyloPicRef.current = undefined;
+  const restoreSessionPhyloPic = useCallback((sessionPhyloPic: BigTreeViewerSessionFile["phylopic"]): void => {
     if (sessionPhyloPic) {
       const silhouettes = Array.isArray(sessionPhyloPic.silhouettes)
         ? sessionPhyloPic.silhouettes.filter((silhouette) => (
@@ -4297,7 +4296,13 @@ export default function App() {
     setPhyloPicError(null);
     setPhyloPicCaptionVisible(false);
     setPhyloPicReminderDismissed(false);
-  }, [treeSignature]);
+  }, []);
+
+  useEffect(() => {
+    const sessionPhyloPic = pendingSessionPhyloPicRef.current;
+    pendingSessionPhyloPicRef.current = undefined;
+    restoreSessionPhyloPic(sessionPhyloPic);
+  }, [restoreSessionPhyloPic, treeSignature]);
 
   useEffect(() => {
     if (searchResults.length === 0) {
@@ -5549,7 +5554,7 @@ export default function App() {
         map: filterTaxonomyMapToRanks(taxonomyMap, [
           ...DEFAULT_TAXONOMY_RANKS,
           ...selectedAdditionalTaxonomyRanks,
-        ]),
+        ], true),
       } : undefined,
       phylopic: phylopicSilhouettes.length > 0 ? {
         enabled: phylopicEnabled,
@@ -5954,7 +5959,7 @@ export default function App() {
         await restoreApplied;
         if (session.comparison?.newick) {
           setSessionStatus(`Parsing comparison tree from ${label}...`);
-          const parsedComparison = await parseComparisonTree(session.comparison.newick);
+          const parsedComparison = await parseDetachedTree(session.comparison.newick, "comparison tree");
           setComparisonTree(parsedComparison);
           setComparisonTreeLabel(session.comparison.label || "comparison tree");
           setComparisonEnabled(session.comparison.enabled);
@@ -6051,6 +6056,57 @@ export default function App() {
     }
   }, [parseText]);
 
+  const mapMissingSessionTaxonomy = useCallback(async (
+    target: TreeModel, signature: string | null, session: BigTreeViewerSessionFile, saved: TaxonomyMapPayload, reused: TaxonomyMapPayload | null,
+  ): Promise<TaxonomyMapPayload | null> => {
+    const mapped = new Set(reused?.tipRanks.map(tip => tip.node));
+    const leafNodes = target.leafNodes.filter(node => !mapped.has(node));
+    if (!leafNodes.length) return reused;
+    const source = taxonomyMapSource(saved);
+    const identifierMode = taxonomyMapIdentifierMode(saved);
+    const ranks = TAXONOMY_RANKS.filter(rank => isDefaultTaxonomyRank(rank)
+      || saved.resolvedRanks?.includes(rank) || saved.activeRanks.includes(rank)
+      || session.settings.taxonomyRankDisplayModes?.[rank] !== undefined);
+    const table = metadataTableRef.current;
+    const key = session.settings.metadataKeyColumn;
+    const subset = { ...target, leafNodes };
+    if (saved.mappingOrigin === "metadata-ranks") {
+      const columns = saved.metadataRankColumns ?? session.settings.metadataRankColumns;
+      if (!table || !key || !table.columns.includes(key) || !columns || !Object.values(columns).some(column => table.columns.includes(column))) {
+        throw new Error("Load a metadata table with the saved key and taxonomy columns to map the remaining tips.");
+      }
+      const additional = buildMetadataTaxonomyMap(subset, table.rows, key, columns);
+      return combineSessionTaxonomy(saved, target, reused?.tipRanks ?? [], additional.tipRanks);
+    }
+
+    const missing = new Set(leafNodes);
+    const cached = !saved.mappingOrigin && signature ? await getCachedTaxonomyMapping(signature, source, identifierMode) : null;
+    const cachedRows = cached && ranks.every(rank => (cached.resolvedRanks ?? cached.activeRanks).includes(rank))
+      ? cached.tipRanks.filter(tip => missing.delete(tip.node)) : [];
+    if (!missing.size) return combineSessionTaxonomy(saved, target, reused?.tipRanks ?? [], cachedRows);
+
+    let tips: Array<{ node: number; name: string; displayName?: string }>;
+    if (saved.mappingOrigin === "metadata-taxids") {
+      const column = session.settings.metadataTaxIdColumn;
+      if (!table || !key || !table.columns.includes(key) || !column || !table.columns.includes(column)) {
+        throw new Error("Load a metadata table with the saved key and NCBI TaxID columns to map the remaining tips.");
+      }
+      tips = buildMetadataTaxIdTips(subset, table.rows, key, column).filter(tip => Boolean(tip.name));
+    } else {
+      const column = session.settings.tipLabelMetadataColumn;
+      const displayNames = saved.mappingOrigin === "metadata-display-names" && table && key && column
+        ? buildMetadataTipDisplayLabels(subset, table.rows, key, column) : null;
+      tips = Array.from(missing, node => ({ node, name: target.names[node], ...(displayNames?.[node] ? { displayName: displayNames[node]! } : {}) }));
+    }
+    if (!tips.length) return reused;
+    const archive = await ensureTaxonomyArchive(true, source);
+    const response = await runTaxonomyWorker({ type: "map-taxonomy", source, identifierMode, archive, tips, lowMemoryMode: useLowMemoryTaxonomyMapping, ranks });
+    if (response.type !== "taxonomy-mapped" || !response.payload) {
+      throw new Error(response.message || "The remaining tips could not be mapped.");
+    }
+    return combineSessionTaxonomy(saved, target, reused?.tipRanks ?? [], [...cachedRows, ...response.payload.tipRanks]);
+  }, [ensureTaxonomyArchive, runTaxonomyWorker, useLowMemoryTaxonomyMapping]);
+
   const loadSession = useCallback(async (mode: "full" | "settings"): Promise<void> => {
     if (mode === "full" && window.bigTreeViewerDesktop) {
       await window.bigTreeViewerDesktop.openFiles();
@@ -6073,23 +6129,114 @@ export default function App() {
         setSessionStatus(`Loaded session from ${file.name}.`);
         return;
       }
-      if (mode === "settings") {
-        applySessionSettings({
-          ...session.settings,
-          customCladeRibbons: tree && session.tree?.signature === treeSignature
-            ? session.settings.customCladeRibbons
-            : customCladeRibbons,
-        }, Boolean(session.comparison?.enabled && session.comparison.newick), session.tree?.label);
+      if (mode === "full") return;
+
+      const savedTaxonomy = session.taxonomy?.map;
+      const exactTree = Boolean(tree && session.tree?.signature && session.tree.signature === treeSignature);
+      let match: ReturnType<typeof matchSessionTree> | null = exactTree ? { sameTips: true, sameTopology: true, node: node => node } : null;
+      if (tree && !exactTree && session.tree?.newick && (savedTaxonomy
+        || session.canvas || session.phylopic || session.settings.customCladeRibbons?.length)) {
+        setSessionStatus(`Matching tips with ${file.name}...`);
+        match = matchSessionTree(await parseDetachedTree(session.tree.newick, "saved session tree"), tree);
       }
-      if (mode === "settings" && tree && session.tree?.signature && session.tree.signature === treeSignature && session.canvas) {
-        setSessionRestoreState(session.canvas);
+
+      const reusedTaxonomy = tree && match && savedTaxonomy ? remapSessionTaxonomy(savedTaxonomy, match, tree) : null;
+      let restoredTaxonomy = reusedTaxonomy;
+      let mappingError = "";
+      const needsMapping = Boolean(tree && savedTaxonomy && (!match?.sameTips || !reusedTaxonomy));
+      if (tree && savedTaxonomy && needsMapping) {
+        setSessionStatus(`Mapping tips without saved taxonomy from ${file.name}...`);
+        setTaxonomyLoading(true);
+        try {
+          restoredTaxonomy = await mapMissingSessionTaxonomy(tree, treeSignature, session, savedTaxonomy, reusedTaxonomy);
+        } catch (error) {
+          mappingError = error instanceof Error ? error.message : String(error);
+        } finally {
+          setTaxonomyLoading(false);
+        }
+      }
+
+      const savedCanvas = session.canvas;
+      const savedStyles = session.settings;
+      const palette = savedStyles.taxonomyColorPalette ?? DEFAULT_TAXONOMY_COLOR_PALETTE;
+      const activeRanks = savedTaxonomy?.activeRanks.filter(rank => isDefaultTaxonomyRank(rank)
+        || savedStyles.taxonomyRankDisplayModes?.[rank] !== undefined || savedStyles.taxonomyRankVisibility?.[rank] !== undefined) ?? [];
+      const paletteAnchor = savedTaxonomy && !exactTree && TAXONOMY_COLOR_PALETTE_KEYS.includes(palette)
+        ? captureTaxonomyPaletteAnchor(savedTaxonomy, palette, parseCustomTaxonomyPalette(savedStyles.taxonomyCustomPaletteInput ?? ""),
+          savedStyles.taxonomyColorRootRank ?? "auto", activeRanks, savedCanvas?.taxonomyPaletteAnchor)
+        : savedCanvas?.taxonomyPaletteAnchor;
+      let canvas = exactTree ? session.canvas : null;
+      let ribbons = customCladeRibbons;
+      if (exactTree) {
+        ribbons = session.settings.customCladeRibbons ?? [];
+      } else if (match?.sameTopology) {
+        const remapNode = match.node;
+        const remapEntries = <T,>(entries: Array<[number, T]>): Array<[number, T]> => entries.map(([node, value]) => [remapNode(node), value]);
+        ribbons = (session.settings.customCladeRibbons ?? []).map(ribbon => ({ ...ribbon, node: remapNode(ribbon.node) }));
+        if (session.canvas) {
+          canvas = {
+            camera: null,
+            collapsedNodes: session.canvas.collapsedNodes.map(remapNode),
+            collapsedNodeModes: remapEntries(session.canvas.collapsedNodeModes ?? []),
+            manualBranchColors: remapEntries(session.canvas.manualBranchColors),
+            manualSubtreeColors: remapEntries(session.canvas.manualSubtreeColors),
+            taxonomyRootColors: session.canvas.taxonomyRootColors,
+            taxonomyPaletteAnchor: paletteAnchor,
+          };
+        }
+      }
+      if (!canvas && tree && savedTaxonomy && (paletteAnchor || savedCanvas?.taxonomyRootColors)) {
+        // Shared taxonomy styling does not replace the current branch edits.
+        const currentCanvas = await requestCanvasSessionState();
+        if (currentCanvas) canvas = { ...currentCanvas, camera: null, taxonomyRootColors: savedCanvas?.taxonomyRootColors, taxonomyPaletteAnchor: paletteAnchor };
+      }
+
+      if (tree !== currentTreeRef.current) {
+        throw new Error("The current tree changed while loading settings. Try Load Settings again.");
+      }
+      const rankDisplayModes = { ...savedStyles.taxonomyRankDisplayModes };
+      if (!savedStyles.useAutomaticTaxonomyRankVisibility && savedTaxonomy && restoredTaxonomy) {
+        // Fresh mappings can include ranks absent from the saved display.
+        for (const rank of restoredTaxonomy.activeRanks) {
+          if (!savedTaxonomy.activeRanks.includes(rank) && rankDisplayModes[rank] === undefined
+            && savedStyles.taxonomyRankVisibility?.[rank] === undefined && savedStyles.taxonomyLabelOnlyStrandRank !== rank) {
+            rankDisplayModes[rank] = "hidden";
+          }
+        }
+      }
+      applySessionSettings({
+        ...savedStyles,
+        customCladeRibbons: ribbons,
+        taxonomyEnabled: savedTaxonomy && !restoredTaxonomy ? taxonomyEnabled : savedStyles.taxonomyEnabled,
+        taxonomyRankDisplayModes: rankDisplayModes,
+      }, Boolean(session.comparison?.enabled && session.comparison.newick), session.tree?.label);
+      const reusedCount = reusedTaxonomy?.mappedCount ?? 0;
+      const addedCount = (restoredTaxonomy?.mappedCount ?? 0) - reusedCount;
+      const mappingSummary = `Reused ${reusedCount.toLocaleString()} saved ${reusedCount === 1 ? "assignment" : "assignments"} and mapped ${addedCount.toLocaleString()} additional ${addedCount === 1 ? "tip" : "tips"}.`;
+      if (restoredTaxonomy && tree) {
+        taxonomyMappingRevisionRef.current += 1;
+        setTaxonomyMap(restoredTaxonomy);
+        setTaxonomySource(taxonomyMapSource(restoredTaxonomy));
+        setCustomTaxonomySelected(restoredTaxonomy.mappingOrigin === "metadata-ranks");
+        setTaxonomyIdentifierMode(taxonomyMapIdentifierMode(restoredTaxonomy));
+        setTaxonomyStatus(needsMapping
+          ? mappingSummary
+          : `Reused ${taxonomyMapSourceLabel(restoredTaxonomy)} mapping from session (${restoredTaxonomy.mappedCount.toLocaleString()} mapped tips).`);
+        setTaxonomyError(null);
+        setTaxonomyMappingWarning(buildTaxonomyMappingWarning(tree, restoredTaxonomy));
+      }
+      if ((match?.sameTips || restoredTaxonomy) && session.phylopic) restoreSessionPhyloPic(session.phylopic);
+      if (canvas) {
+        setSessionRestoreState(canvas);
         setSessionRestoreRequest((value) => value + 1);
-        setSessionStatus(`Loaded settings and tree-specific view state from ${file.name}.`);
-        return;
       }
-      setSessionStatus(mode === "settings"
-        ? `Loaded reusable settings from ${file.name}. Tree-specific state was skipped.`
-        : `Loaded settings from ${file.name}.`);
+      const result = needsMapping && restoredTaxonomy ? "Loaded settings and mapped taxonomy for the current tree"
+        : restoredTaxonomy ? "Loaded settings and reused saved taxonomy"
+        : canvas && match?.sameTopology ? "Loaded settings and tree-specific view state" : "Loaded reusable settings";
+      const skipped = !match?.sameTopology ? " Branch-specific state was skipped." : "";
+      const mappingNote = mappingError ? ` Couldn't map the remaining tips: ${mappingError}`
+        : needsMapping && !restoredTaxonomy ? " No tips could be mapped." : "";
+      setSessionStatus(`${result} from ${file.name}.${skipped}${needsMapping && restoredTaxonomy ? ` ${mappingSummary}` : ""}${mappingNote}`);
     } catch (error) {
       setSessionStatus("");
       setSessionError(error instanceof Error ? error.message : String(error));
@@ -6100,8 +6247,12 @@ export default function App() {
     applySessionSettings,
     customCladeRibbons,
     loadFullSessionFromObject,
+    mapMissingSessionTaxonomy,
     parseSessionFile,
     readSessionFile,
+    requestCanvasSessionState,
+    restoreSessionPhyloPic,
+    taxonomyEnabled,
     tree,
     treeSignature,
   ]);
@@ -7198,7 +7349,7 @@ export default function App() {
     setComparisonLoading(true);
     setComparisonError(null);
     try {
-      const parsed = await parseComparisonTree(text);
+      const parsed = await parseDetachedTree(text, "comparison tree");
       setComparisonTree(parsed);
       setComparisonTreeLabel(label);
       setComparisonEnabled(true);
@@ -8795,7 +8946,7 @@ export default function App() {
             <button type="button" className="secondary" onClick={() => void loadSession("full")} title="Load a .btvsession file, including its tree when the session contains one.">
               Load Session
             </button>
-            <button type="button" className="secondary" onClick={() => void loadSession("settings")} title="Apply view and display settings from a .btvsession file to the currently loaded tree.">
+            <button type="button" className="secondary" disabled={sessionLoading || loadState.loading || taxonomyLoading} onClick={() => void loadSession("settings")} title="Keep the current tree, reuse saved taxonomy for matching tips, map the remaining tips, and retain colors for shared groups.">
               Load Settings
             </button>
           </div>

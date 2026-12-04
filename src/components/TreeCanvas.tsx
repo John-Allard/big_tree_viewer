@@ -58,6 +58,7 @@ import type {
   RenderCache,
   ScreenLabel,
   TaxonomyRankDisplayMode,
+  TaxonomyPaletteAnchor,
   TreeCanvasProps,
   TreeCanvasSessionState,
 } from "./treeCanvasTypes";
@@ -2151,6 +2152,45 @@ function majorTaxonColorOrderForPalette(paletteKey: TaxonomyColorPaletteKey, pal
   return order;
 }
 
+function effectiveTaxonomyPaletteRank(
+  map: TaxonomyMapPayload,
+  ranks: TaxonomyRank[],
+  preference: TaxonomyRank | "auto",
+  anchor?: TaxonomyPaletteAnchor,
+  counts?: Map<TaxonomyRank, Map<string, number>>,
+): TaxonomyRank | undefined {
+  if (anchor && ranks.includes(anchor.rank)) return anchor.rank;
+  const selected = preference === "auto" ? chooseAutoTaxonomyColorRootRank(map, ranks.filter(isAutomaticTaxonomyRank), counts) : preference;
+  return selected && ranks.includes(selected) ? selected : ranks.at(-1);
+}
+
+function matchingTaxonomyPaletteAnchor(
+  anchor: TaxonomyPaletteAnchor | undefined,
+  palette: TaxonomyColorPaletteKey,
+  customColors: string[],
+  preference: TaxonomyRank | "auto",
+): TaxonomyPaletteAnchor | undefined {
+  return anchor?.palette === palette && anchor.preference === preference && TAXONOMY_RANKS.includes(anchor.rank)
+    && anchor.customColorsKey === (palette === "custom" ? customColors.join(",") : "") && Array.isArray(anchor.colors)
+    ? anchor : undefined;
+}
+
+export function captureTaxonomyPaletteAnchor(
+  map: TaxonomyMapPayload,
+  palette: TaxonomyColorPaletteKey,
+  customColors: string[],
+  preference: TaxonomyRank | "auto",
+  ranks: readonly TaxonomyRank[],
+  previous?: TaxonomyPaletteAnchor,
+): TaxonomyPaletteAnchor | undefined {
+  const included = sortTaxonomyRanksForDisplay(map.activeRanks.filter(rank => ranks.includes(rank)));
+  const anchor = matchingTaxonomyPaletteAnchor(previous, palette, customColors, preference);
+  const rank = effectiveTaxonomyPaletteRank(map, included, preference, anchor);
+  if (!rank) return undefined;
+  const colors = buildTaxonomyColorMap(map, new Map(), 0, palette, customColors, preference, rank, included, anchor, true)[rank];
+  return { rank, palette, preference, customColorsKey: palette === "custom" ? customColors.join(",") : "", colors: Object.entries(colors ?? {}) };
+}
+
 export function buildTaxonomyColorMap(
   taxonomyMap: TaxonomyMapPayload,
   topLevelOverrides: Map<string, string>,
@@ -2160,6 +2200,8 @@ export function buildTaxonomyColorMap(
   colorRootRank: TaxonomyRank | "auto",
   jitterFloorRank: TaxonomyRank,
   includedRanks?: readonly TaxonomyRank[],
+  paletteAnchor?: TaxonomyPaletteAnchor,
+  rootOnly = false,
 ): TaxonomyColorByRank {
   const includedRankSet = includedRanks ? new Set(includedRanks) : null;
   const activeRanks = sortTaxonomyRanksForDisplay(
@@ -2171,14 +2213,9 @@ export function buildTaxonomyColorMap(
   const { firstSeen, countsByRank } = getTaxonomyColorStats(taxonomyMap, activeRanks);
 
   const colorsByRank: TaxonomyColorByRank = {};
-  const autoRootRank = chooseAutoTaxonomyColorRootRank(
-    taxonomyMap,
-    activeRanks.filter(isAutomaticTaxonomyRank),
-    countsByRank,
-  );
-  const rootRank = colorRootRank === "auto" ? autoRootRank : colorRootRank;
-  const rootRankIndex = rootRank ? activeRanks.indexOf(rootRank) : activeRanks.length - 1;
-  const effectiveRootRankIndex = rootRankIndex >= 0 ? rootRankIndex : activeRanks.length - 1;
+  const anchor = matchingTaxonomyPaletteAnchor(paletteAnchor, paletteKey, customPaletteColors, colorRootRank);
+  const rootRank = effectiveTaxonomyPaletteRank(taxonomyMap, activeRanks, colorRootRank, anchor, countsByRank)!;
+  const effectiveRootRankIndex = activeRanks.indexOf(rootRank);
   const jitterRankIndex = Math.min(
     effectiveRootRankIndex,
     Math.max(0, activeRanks.indexOf(jitterFloorRank)),
@@ -2188,6 +2225,17 @@ export function buildTaxonomyColorMap(
     : TAXONOMY_COLOR_PALETTES[paletteKey].colors;
   const useClassicGeneratedSpectrum = paletteColors.length === 0;
   const rootEntries = [...(firstSeen.get(activeRanks[effectiveRootRankIndex])?.entries() ?? [])].sort((left, right) => left[1].tipIndex - right[1].tipIndex);
+  const inherited = new Map(anchor?.rank === rootRank ? anchor.colors.filter(entry => (
+    Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string" && entry[1].length > 0
+  )) : []);
+  const rootLabelCounts = new Map<string, number>();
+  if (inherited.size) {
+    for (const [, { label }] of rootEntries) rootLabelCounts.set(label, (rootLabelCounts.get(label) ?? 0) + 1);
+  }
+  const savedRootColor = (key: string, label: string) => topLevelOverrides.get(label) ?? inherited.get(key)
+    ?? (rootLabelCounts.get(label) === 1 ? inherited.get(label) : undefined);
+  const usedRootColors = new Set(inherited.size ? rootEntries.map(([key, entry]) => savedRootColor(key, entry.label)).filter(Boolean) : []);
+  let nextUnusedIndex = 0;
   const rootEntryColorIndexes = new Map<string, number>();
   rootEntries.forEach(([entityKey], index) => {
     rootEntryColorIndexes.set(entityKey, index);
@@ -2245,24 +2293,37 @@ export function buildTaxonomyColorMap(
       }
     }
   }
-  for (let rankIndex = effectiveRootRankIndex; rankIndex < activeRanks.length; rankIndex += 1) {
+  const endRankIndex = rootOnly ? effectiveRootRankIndex + 1 : activeRanks.length;
+  for (let rankIndex = effectiveRootRankIndex; rankIndex < endRankIndex; rankIndex += 1) {
     const rank = activeRanks[rankIndex];
     const entries = [...(firstSeen.get(rank)?.entries() ?? [])].sort((left, right) => left[1].tipIndex - right[1].tipIndex);
     const rankColors: Record<string, string> = {};
     for (let index = 0; index < entries.length; index += 1) {
       const [entityKey, entry] = entries[index];
-      const override = rankIndex === effectiveRootRankIndex ? topLevelOverrides.get(entry.label) ?? null : null;
+      const isRoot = rankIndex === effectiveRootRankIndex;
+      const override = isRoot ? savedRootColor(entityKey, entry.label) : undefined;
       const colorIndex = rankIndex === effectiveRootRankIndex
         ? rootEntryColorIndexes.get(entityKey) ?? index
         : index;
-      rankColors[entityKey] = override ?? paletteColorForIndex(
+      let color = override ?? paletteColorForIndex(
         colorIndex,
         rankIndex === effectiveRootRankIndex ? paletteColors : [],
         useClassicGeneratedSpectrum ? 0 : rankIndex * 17,
       );
+      if (isRoot && inherited.size && !override) {
+        if (usedRootColors.has(color)) {
+          // Prefer an unused palette color over recoloring an inherited group.
+          for (let attempts = 0; attempts < 360 && usedRootColors.has(color); attempts++) {
+            color = paletteColorForIndex(nextUnusedIndex++, paletteColors, useClassicGeneratedSpectrum ? 0 : rankIndex * 17);
+          }
+        }
+        usedRootColors.add(color);
+      }
+      rankColors[entityKey] = color;
     }
     colorsByRank[rank] = rankColors;
   }
+  if (rootOnly) return colorsByRank;
 
   for (let rankIndex = effectiveRootRankIndex - 1; rankIndex >= 0; rankIndex -= 1) {
     const childRank = activeRanks[rankIndex];
@@ -4659,6 +4720,7 @@ export default function TreeCanvas({
   const [manualBranchColorAssignments, setManualBranchColorAssignments] = useState<Map<number, string>>(() => new Map());
   const [manualSubtreeColorAssignments, setManualSubtreeColorAssignments] = useState<Map<number, string>>(() => new Map());
   const [taxonomyRootColorAssignments, setTaxonomyRootColorAssignments] = useState<Map<string, string>>(() => new Map());
+  const [taxonomyPaletteAnchor, setTaxonomyPaletteAnchor] = useState<TaxonomyPaletteAnchor>();
   const [contextMenuColorMode, setContextMenuColorMode] = useState<"branch" | "subtree" | "taxonomy-root" | "ribbon" | null>(null);
   const [contextMenuRootMenuOpen, setContextMenuRootMenuOpen] = useState(false);
   const [contextMenuCollapseMenuOpen, setContextMenuCollapseMenuOpen] = useState(false);
@@ -4934,6 +4996,7 @@ export default function TreeCanvas({
     setManualBranchColorAssignments(new Map());
     setManualSubtreeColorAssignments(new Map());
     setTaxonomyRootColorAssignments(new Map());
+    setTaxonomyPaletteAnchor(undefined);
     setContextMenu(null);
     setContextMenuColorMode(null);
     setContextMenuRootMenuOpen(false);
@@ -4994,6 +5057,7 @@ export default function TreeCanvas({
       manualBranchColors: Array.from(manualBranchColorAssignments),
       manualSubtreeColors: Array.from(manualSubtreeColorAssignments),
       taxonomyRootColors: Array.from(taxonomyRootColorAssignments),
+      taxonomyPaletteAnchor,
     });
   }, [
     manualCollapsedNodeModes,
@@ -5004,6 +5068,7 @@ export default function TreeCanvas({
     size.height,
     size.width,
     taxonomyRootColorAssignments,
+    taxonomyPaletteAnchor,
   ]);
   useEffect(() => {
     setContextMenuColorMode(null);
@@ -5012,6 +5077,7 @@ export default function TreeCanvas({
   }, [taxonomyMap, visualResetRequest]);
   useEffect(() => {
     setTaxonomyRootColorAssignments(new Map());
+    setTaxonomyPaletteAnchor(undefined);
   }, [visualResetRequest]);
   useEffect(() => {
     if (!contextMenu) {
@@ -5106,10 +5172,8 @@ export default function TreeCanvas({
     if (sourceRanks.length === 0) {
       return [];
     }
-    const autoRootRank = taxonomyMap
-      ? chooseAutoTaxonomyColorRootRank(taxonomyMap, sourceRanks.filter(isAutomaticTaxonomyRank))
-      : null;
-    const rootRank = taxonomyColorRootRank === "auto" ? autoRootRank : taxonomyColorRootRank;
+    const anchor = matchingTaxonomyPaletteAnchor(taxonomyPaletteAnchor, taxonomyColorPalette, taxonomyCustomPaletteColors, taxonomyColorRootRank);
+    const rootRank = taxonomyMap ? effectiveTaxonomyPaletteRank(taxonomyMap, sourceRanks, taxonomyColorRootRank, anchor) : null;
     const rootIndex = rootRank ? sourceRanks.indexOf(rootRank) : sourceRanks.length - 1;
     const effectiveRootIndex = rootIndex >= 0 ? rootIndex : sourceRanks.length - 1;
     const jitterIndex = Math.min(
@@ -5117,7 +5181,7 @@ export default function TreeCanvas({
       Math.max(0, sourceRanks.indexOf(taxonomyColorJitterRank)),
     );
     return sourceRanks.slice(jitterIndex, effectiveRootIndex + 1);
-  }, [taxonomyAvailableRanks, taxonomyColorJitterRank, taxonomyColorRootRank, taxonomyMap]);
+  }, [taxonomyAvailableRanks, taxonomyColorJitterRank, taxonomyColorPalette, taxonomyColorRootRank, taxonomyCustomPaletteColors, taxonomyMap, taxonomyPaletteAnchor]);
   const effectiveTaxonomyColorSourceMap = taxonomyColorSourceMap ?? taxonomyMap;
   const taxonomyOutermostRank = taxonomyActiveRanks[taxonomyActiveRanks.length - 1] ?? null;
   const taxonomyColors = useMemo(() => (
@@ -5131,6 +5195,7 @@ export default function TreeCanvas({
         taxonomyColorRootRank,
         taxonomyColorJitterRank,
         taxonomyAvailableRanks,
+        taxonomyPaletteAnchor,
       )
       : null
   ), [
@@ -5142,6 +5207,7 @@ export default function TreeCanvas({
     taxonomyCustomPaletteColors,
     taxonomyRootColorAssignments,
     taxonomyAvailableRanks,
+    taxonomyPaletteAnchor,
   ]);
   useEffect(() => {
     onTaxonomyColorsChange?.(taxonomyColors);
@@ -17396,6 +17462,7 @@ export default function TreeCanvas({
         && color.trim() !== ""
       )),
     ));
+    setTaxonomyPaletteAnchor(sessionRestoreState.taxonomyPaletteAnchor);
     const camera = sessionRestoreState.camera;
     if (camera?.kind === "rect" && viewMode === "rectangular") {
       const nextCamera = restoreRectSessionCamera(camera, sessionRestoreState);

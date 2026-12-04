@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { buildTaxonomyColorMap, captureTaxonomyPaletteAnchor } from "../src/components/TreeCanvas";
+import type { TaxonomyMapPayload } from "../src/types/taxonomy";
 
 async function waitForViewer(page: Page): Promise<void> {
   await page.goto("/");
@@ -8,6 +10,28 @@ async function waitForViewer(page: Page): Promise<void> {
     && window.__BIG_TREE_VIEWER_APP_TEST__.getState().treeLoaded,
   ));
 }
+
+test("retained anchor colors feed descendant jitter and still respect manual recoloring", () => {
+  const nodes = (phylum: string, names: string[], start: number) => names.map((genus, index) => ({
+    node: start + index, ranks: { phylum, genus },
+  }));
+  const oldRows = [...nodes("A", ["A1", "A2"], 0), ...nodes("B", ["B1", "B2"], 2)];
+  const original: TaxonomyMapPayload = { activeRanks: ["genus", "phylum"], totalTips: 4, mappedCount: 4, tipRanks: oldRows };
+  const newRows = [...nodes("B", ["B3", "B4"], 0), ...nodes("A", ["A3", "A4"], 2)];
+  const updated = { ...original, tipRanks: newRows };
+  const anchor = captureTaxonomyPaletteAnchor(original, "classic", [], "auto", ["genus", "phylum"]);
+  expect(anchor?.rank).toBe("phylum");
+  const manual = new Map([["A", "#00aa44"]]);
+  const oldColors = buildTaxonomyColorMap(original, manual, 3, "classic", [], "auto", "genus");
+  const newColors = buildTaxonomyColorMap(updated, manual, 3, "classic", [], "auto", "genus", undefined, anchor);
+  expect(newColors.phylum).toEqual(oldColors.phylum);
+  expect(newColors.genus?.B3).toBe(oldColors.genus?.B1);
+  expect(newColors.genus?.A3).toBe(oldColors.genus?.A1);
+  const edited = buildTaxonomyColorMap(updated, new Map([["A", "#9b1010"]]), 3, "classic", [], "auto", "genus", undefined, anchor);
+  expect(edited.phylum?.A).toBe("#9b1010");
+  expect(edited.genus?.A3).not.toBe(newColors.genus?.A3);
+  expect(edited.genus?.B3).toBe(newColors.genus?.B3);
+});
 
 test("homonymous taxonomy labels with different taxids get distinct branch colors", async ({ page }) => {
   await waitForViewer(page);
