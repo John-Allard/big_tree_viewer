@@ -22,6 +22,47 @@ async function loadTreeFromPaste(page: Page, newick: string): Promise<void> {
   });
 }
 
+test("dense radial PNG keeps subpixel clades grouped at high output density", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto("/?btv_newick=(Initial:1,Tree:1);");
+  const clades = Array.from({ length: 32 }, (_, group) =>
+    `(${Array.from({ length: 3200 }, (_, tip) => `Group${group}_${tip}:1`).join(",")}):1`);
+  await page.locator('input[type="file"][accept*=".btvsession"]').first().setInputFiles({
+    name: "dense.nwk", mimeType: "text/plain", buffer: Buffer.from(`(${clades.join(",")});`),
+  });
+  await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST_INTERNAL__?.leafNodes.length === 102_400);
+  await page.evaluate(() => {
+    const app = window.__BIG_TREE_VIEWER_APP_TEST__!;
+    app.setViewMode("circular");
+    app.setMockTaxonomy();
+  });
+  await page.waitForFunction(() => window.__BIG_TREE_VIEWER_RENDER_DEBUG__?.circular?.branchRenderMode === "clade-sectors");
+  const sectorProbe = await page.evaluateHandle(async () => {
+    const moduleUrl = "/src/lib/circularTreeIndex.ts";
+    const { CircularTreeIndex } = await import(moduleUrl) as typeof import("../src/lib/circularTreeIndex");
+    const query = CircularTreeIndex.prototype.query;
+    const setTransform = CanvasRenderingContext2D.prototype.setTransform;
+    let highDensityOffscreen = false;
+    const probe = { aggregates: [] as number[] };
+    CanvasRenderingContext2D.prototype.setTransform = function (this: CanvasRenderingContext2D, ...args: Parameters<typeof setTransform>) {
+      highDensityOffscreen = !this.canvas.isConnected && this.canvas.width >= 2000;
+      Reflect.apply(setTransform, this, args);
+    };
+    CircularTreeIndex.prototype.query = function (...args) {
+      if (highDensityOffscreen && (args[5] ?? 0) > 0) probe.aggregates.push(args[5]!);
+      return query.apply(this, args);
+    };
+    return probe;
+  });
+  await page.getByRole("button", { name: "Export View", exact: true }).click();
+  await page.getByLabel("Width px").fill("2000");
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const png = await readFile((await (await downloaded).path())!);
+  expect(png.readUInt32BE(16)).toBe(2000);
+  expect((await sectorProbe.jsonValue()).aggregates.length).toBeGreaterThan(0);
+});
+
 function buildSmallBootstrapTree(tipCount = 33): { newick: string; supportLabels: string[] } {
   let support = 60;
   const supportLabels: string[] = [];

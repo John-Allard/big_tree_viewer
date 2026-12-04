@@ -4515,6 +4515,7 @@ export default function TreeCanvas({
   const legendPlacementPreviewRef = useRef<TreeCanvasProps["metadataLegendPlacement"]>(null);
   const hideLegendForExportProbeRef = useRef(false);
   const figureExportMetadataRef = useRef(false);
+  const liveRadialTaxonomyLabelsRef = useRef<{ camera: CircularCamera; labels: ScreenLabel[] } | null>(null);
   const forceTaxonomyCurvatureForExportRef = useRef(false);
   const attachedExportLegendRef = useRef<{ layout: NonNullable<ReturnType<typeof layoutMetadataLegend>>; scale: number } | null>(null);
   useEffect(() => { if (!legendDragRef.current) legendPlacementPreviewRef.current = null; }, [metadataLegendPlacement]);
@@ -8221,6 +8222,7 @@ export default function TreeCanvas({
     const backingHeight = Math.max(1, Math.floor(renderSize.height * dpr));
     const isOverrideRender = renderCanvasOverrideRef.current !== null;
     const isFigureExport = figureExportMetadataRef.current;
+    const labelResolution = isFigureExport ? taxonomyLabelResolutionScaleRef.current : 1;
     if (!isOverrideRender) tipTableHeaderHitsRef.current = [];
     const previousBackingStore = isOverrideRender ? null : canvasBackingStoreRef.current;
     if (isOverrideRender || !previousBackingStore
@@ -8247,6 +8249,29 @@ export default function TreeCanvas({
     if (!ctx) {
       return;
     }
+    const additionalAxisLabels = <T,>(
+      candidates: readonly T[], existing: readonly T[], position: (value: T) => number,
+      extent: (value: T, fontSize: number) => number, baseFontSize: number, min = -Infinity, max = Infinity,
+    ): Array<{ value: T; fontSize: number }> => {
+      if (labelResolution <= 1) return [];
+      const fontSize = 7 / labelResolution;
+      if (fontSize >= baseFontSize) return [];
+      const result: Array<{ value: T; fontSize: number }> = [];
+      const interval = (value: T, size: number) => {
+        const half = extent(value, size) / 2 + 1 / labelResolution;
+        return { start: position(value) - half, end: position(value) + half };
+      };
+      const occupied = existing.map(value => interval(value, baseFontSize));
+      const alreadyVisible = new Set(existing);
+      for (const value of candidates) {
+        if (alreadyVisible.has(value)) continue;
+        const span = interval(value, fontSize);
+        if (span.start < min || span.end > max || occupied.some(other => span.start < other.end && span.end > other.start)) continue;
+        occupied.push(span);
+        result.push({ value, fontSize });
+      }
+      return result;
+    };
     const scaleLabelText = (value: number): string => {
       if (viewMode === "rectangular" && effectiveTimeAxisScale === "linear"
         && figureStyles.scale.calendarAxis === true && Number.isFinite(figureStyles.scale.calendarRootYear)) {
@@ -8342,13 +8367,13 @@ export default function TreeCanvas({
     const geologicBands = showTimeStripes && timeStripeStyle === "geologic-periods" && tree.isUltrametric
       ? geologicPeriodBands(tree.rootAge, figureStyles.scale.geologicBandOpacity)
       : [];
-    const geologicLabels: Array<{ name: string; x: number; y: number; width: number; angle: number; abbreviate: boolean }> = [];
+    const geologicLabels: Array<{ name: string; x: number; y: number; width: number; height: number; angle: number; abbreviate: boolean }> = [];
     const geologicAxisBands: Array<{ x: number; y: number; width: number; fill: string }> = [];
     const radialGeologicAxisBands: Array<{ points: Array<{ x: number; y: number }>; fill: string }> = [];
-    const addGeologicLabel = (name: string, x: number, y: number, width: number, angle = 0, abbreviate = false) => {
+    const addGeologicLabel = (name: string, x: number, y: number, width: number, angle = 0, abbreviate = false, height = 16) => {
       if (figureStyles.scale.showGeologicPeriodLabels === false) return;
       const upright = normalizeRotation(angle * 180 / Math.PI) * Math.PI / 180;
-      geologicLabels.push({ name, x, y, width, angle: upright, abbreviate });
+      geologicLabels.push({ name, x, y, width, height, angle: upright, abbreviate });
     };
     const addRadialGeologicAxisBand = (
       name: string, fill: string,
@@ -8825,7 +8850,7 @@ export default function TreeCanvas({
       const rectAxisDepthForBoundary = (value: number): number => (
         tree.isUltrametric ? axisDepth(tree.rootAge - value) : axisDepth(value)
       );
-      const stripeLevels = buildStripeLevels(Math.max(1e-9, maxX - minX), camera.scaleX, scaleTickInterval);
+      const stripeLevels = buildStripeLevels(Math.max(1e-9, (isFigureExport ? size.width / camera.scaleX : maxX - minX)), camera.scaleX, scaleTickInterval);
       const rectScaleStep = scaleTickInterval ?? stripeLevels[0]?.step ?? 0;
       const rectScaleExtent = extendRectScaleToTick && rectScaleStep > 0
         ? Math.max(stripeExtent, Math.ceil(stripeExtent / rectScaleStep) * rectScaleStep)
@@ -10979,13 +11004,21 @@ export default function TreeCanvas({
           text: scaleLabelText(boundary.value),
         })).sort((a, b) => a.x - b.x);
         let lastRight = -Infinity;
-        for (const { boundary, x, text } of candidates) {
+        const placed = candidates.filter(({ x, text }) => {
           const halfWidth = ctx.measureText(text).width * 0.5;
-          if (x - halfWidth < Math.max(4, lastRight + 6) || x + halfWidth > renderSize.width - 4) continue;
+          if (x - halfWidth < Math.max(4, lastRight + 6) || x + halfWidth > renderSize.width - 4) return false;
+          lastRight = x + halfWidth;
+          return true;
+        });
+        const additional = additionalAxisLabels(candidates, placed, candidate => candidate.x, (candidate, size) => {
+          ctx.font = fontSpec("scale", size);
+          return ctx.measureText(candidate.text).width;
+        }, fontSize, 4, renderSize.width - 4);
+        for (const { value: { boundary, x, text }, fontSize: fitted } of [...placed.map(value => ({ value, fontSize })), ...additional]) {
+          ctx.font = fontSpec("scale", fitted);
           ctx.globalAlpha = 0.35 + (0.65 * boundary.alpha);
           ctx.fillText(text, x, labelY);
-          pushSceneText(text, x, labelY, "#6b7280", fontSize, labelFontFamilies.scale, "middle", undefined, labelFontStyles.scale);
-          lastRight = x + halfWidth;
+          pushSceneText(text, x, labelY, "#6b7280", fitted, labelFontFamilies.scale, "middle", undefined, labelFontStyles.scale);
         }
         ctx.globalAlpha = 1;
       }
@@ -11177,12 +11210,13 @@ export default function TreeCanvas({
             () => svgSpiralRibbonScreenPath(camera, metrics.startTheta, metrics.startTheta + metrics.totalTheta, inner, outer, metrics, camera.scale),
             undefined, undefined, band.fill,
           );
-          if ((outer - inner) * camera.scale >= 16) {
+          const bandHeight = (outer - inner) * camera.scale;
+          if (bandHeight * labelResolution >= 16) {
             const offset = (inner + outer) / 2;
             const frame = spiralFrameAt(labelTheta, offset, metrics);
             const point = spiralToScreen(frame);
             addGeologicLabel(band.name, point.x, point.y, Math.min(125, frame.radius * camera.scale * 0.38),
-              Math.atan2(frame.tangentY, frame.tangentX) + camera.rotation);
+              Math.atan2(frame.tangentY, frame.tangentX) + camera.rotation, false, bandHeight);
           }
         }
       } else if (showTimeStripes && timeStripeStyle === "bands") {
@@ -12190,7 +12224,7 @@ export default function TreeCanvas({
           age: number; text: string; fontSize: number; x: number; y: number; bounds: LabelBounds;
         };
         let selectedSpiralScaleLabels: SpiralScaleLabel[] = [];
-        if ((drawScaleLabels || drawGuideLabels) && requestedFontSize >= 6) {
+        if ((drawScaleLabels || drawGuideLabels) && requestedFontSize * labelResolution >= 6) {
           // Treat the full band as occupied even when individual branches are sparse.
           const tipOuterOffset = metrics.bandWidth + (spiralTipLabelsVisible
             ? (spiralTipLabelGapPx + spiralTipLabelBandWidthPx) / camera.scale : 0);
@@ -12213,10 +12247,11 @@ export default function TreeCanvas({
           const fontSizes = [requestedFontSize, ...[24, 21, 18, 16, 14, 12, 11.5, 10, 9, 8, 7, 6]
             .filter(fontSize => fontSize < requestedFontSize)];
           const prioritizedTicks = spiralTicks;
-          const placeLabels = (fontSize: number, shorten: boolean): SpiralScaleLabel[] => {
-            const placed: SpiralScaleLabel[] = [];
+          const placeLabels = (fontSize: number, shorten: boolean, retained: SpiralScaleLabel[] = []): SpiralScaleLabel[] => {
+            const placed = [...retained];
             ctx.font = fontSpec("scale", fontSize);
             for (const tick of prioritizedTicks) {
+              if (retained.some(label => label.age === tick.age)) continue;
               const text = shorten ? formatAgeNumber(tick.age) : scaleLabelText(tick.age);
               const width = ctx.measureText(text).width;
               const x = tick.anchor.x + sideX * 6;
@@ -12237,7 +12272,7 @@ export default function TreeCanvas({
           const primaryCount = prioritizedTicks.filter(tick => tick.age !== 1 || metrics.timeExtent < 100).length;
           const minimumUsefulCount = Math.min(2, primaryCount);
           let bestPrimaryCount = -1;
-          for (const fontSize of fontSizes) {
+          for (const fontSize of requestedFontSize >= 6 ? fontSizes : []) {
             for (const shorten of unitOptions) {
               const labels = placeLabels(fontSize, shorten);
               const count = labels.filter(label => metrics.timeExtent < 100 || label.age !== 1).length;
@@ -12250,6 +12285,9 @@ export default function TreeCanvas({
             // Keep a readable scale rather than shrinking all the text to fit
             // one more closely spaced tick (often the one just before the root).
             if (bestPrimaryCount >= minimumUsefulCount) break;
+          }
+          if (labelResolution > 1 && 7 / labelResolution < requestedFontSize) {
+            selectedSpiralScaleLabels = placeLabels(7 / labelResolution, true, selectedSpiralScaleLabels);
           }
         }
         ctx.beginPath();
@@ -12276,7 +12314,7 @@ export default function TreeCanvas({
           ctx.rotate(labelRotation);
           ctx.font = fontSpec("scale", label.fontSize);
           ctx.textAlign = labelsFaceOut ? "left" : "right";
-          ctx.lineWidth = 3;
+          ctx.lineWidth = Math.min(3, label.fontSize * 0.5);
           ctx.strokeStyle = "rgba(251,252,254,0.9)";
           ctx.strokeText(label.text, 0, 0);
           ctx.fillStyle = "#475569";
@@ -12380,7 +12418,8 @@ export default function TreeCanvas({
       const circularRadiusForBoundary = (value: number): number => (
         tree.isUltrametric ? axisDepth(tree.rootAge - value) : axisDepth(value)
       );
-      const visibleRadius = Math.max(1e-9, Math.min(renderSize.width, renderSize.height) / (2 * camera.scale));
+      const scaleLayoutSize = isFigureExport ? size : renderSize;
+      const visibleRadius = Math.max(1e-9, Math.min(scaleLayoutSize.width, scaleLayoutSize.height) / (2 * camera.scale));
       const visibleTimeSpan = Math.max(1e-9, Math.min(stripeExtent, visibleRadius));
       const stripeLevels = buildStripeLevels(visibleTimeSpan, camera.scale, scaleTickInterval);
       const stripeBoundaries = buildStripeBoundaries(stripeExtent, stripeLevels);
@@ -12427,7 +12466,12 @@ export default function TreeCanvas({
         ? camera.scale <= (fitLikeCircular.scale * CIRCULAR_NEAR_FIT_SCALE_MULTIPLIER)
         : false;
       const lockTaxonomyLabelsToClade = nearCircularFit || visibleCircleFraction >= CIRCULAR_TAXONOMY_LABEL_LOCK_MIN_VISIBLE_FRACTION;
-      if (useAutomaticTaxonomyRankVisibility && visibleCircleFraction >= 0.88 && visibleTaxonomyRanks.length > 3) {
+      const liveCamera = cameraRef.current;
+      const rankVisibilityFraction = isFigureExport && liveCamera?.kind === "circular"
+        ? Math.min(liveCamera.translateX, size.width - liveCamera.translateX, liveCamera.translateY, size.height - liveCamera.translateY)
+          / Math.max(1e-9, polarOuterRadius * camera.scale)
+        : visibleCircleFraction;
+      if (useAutomaticTaxonomyRankVisibility && rankVisibilityFraction >= 0.88 && visibleTaxonomyRanks.length > 3) {
         visibleTaxonomyRanks = withSupplementalTaxonomyRanks(
           visibleTaxonomyRanks.filter(isAutomaticTaxonomyRank).slice(-2),
         );
@@ -12448,10 +12492,15 @@ export default function TreeCanvas({
         && tree.nodeCount >= LARGE_METADATA_BRANCH_NODE_LIMIT;
       // Avoid re-rasterizing a whole large taxonomy-colored tree near fit.
       // Reuse the existing direct-path size limit when choosing scalable traversal.
-      const useVisibleCircularTree = !exportCapture && collapsedNodes.size === 0
-        && (!useColoredBranchRendering || (!useLargeMetadataBranchLOD && tree.leafCount > CIRCULAR_TAXONOMY_DIRECT_PATH_MAX_TIPS));
+      const useLargeColoredCircularTree = useColoredBranchRendering && !useLargeMetadataBranchLOD
+        && tree.leafCount > CIRCULAR_TAXONOMY_DIRECT_PATH_MAX_TIPS;
+      // Raster density sharpens the strokes, but does not resolve overlapping clades in the figure layout.
+      const useRasterCircularLOD = exportCapture && !svgExportCapture
+        && taxonomyBranchRenderingVisible && useLargeColoredCircularTree && angularSpacingPx < 1.1;
+      const useVisibleCircularTree = collapsedNodes.size === 0
+        && ((!exportCapture && (!useColoredBranchRendering || useLargeColoredCircularTree)) || useRasterCircularLOD);
       const panBranchExtent = Math.ceil(polarOuterRadius * camera.scale + 8);
-      const canCachePanBranches = useVisibleCircularTree && useColoredBranchRendering
+      const canCachePanBranches = !exportCapture && useVisibleCircularTree && useColoredBranchRendering
         && nearCircularFit && panBranchExtent * 2 * dpr <= 4096;
       const previousPanBranches = circularPanBranchCacheRef.current;
       const cachedPanBranches = canCachePanBranches && previousPanBranches?.owner === draw
@@ -12601,9 +12650,9 @@ export default function TreeCanvas({
               return fullCircle ? `${arc(0, Math.PI)} ${arc(Math.PI, 2 * Math.PI)}` : arc(stripeStartTheta, stripeEndTheta);
             }, undefined, undefined, band.fill);
             const mid = (inner + outer) / 2;
-            if (!geologicLabelsAlongAxis && outer - inner >= 16) {
+            if (!geologicLabelsAlongAxis && (outer - inner) * labelResolution >= 16) {
               addGeologicLabel(band.name, center.x + Math.cos(labelTheta) * mid, center.y + Math.sin(labelTheta) * mid,
-                Math.min(125, mid * Math.min(0.8, polarAngleSpan * 0.65)), labelTheta + Math.PI / 2);
+                Math.min(125, mid * Math.min(0.8, polarAngleSpan * 0.65)), labelTheta + Math.PI / 2, false, outer - inner);
             }
           }
         } else if (timeStripeStyle === "dashed") {
@@ -12680,7 +12729,7 @@ export default function TreeCanvas({
       const circularVisibilityPrepStartTime = performance.now();
       const needsVisibleCircularSegments = !cachedPanBranches && !cachedCircularTaxonomyBitmap
         && !drawCachedCircularTaxonomyPaths;
-      const useDenseCircularLOD = !exportCapture
+      const useDenseCircularLOD = (!exportCapture || useRasterCircularLOD)
         && needsVisibleCircularSegments
         && (angularSpacingPx < 1.1 || useLargeMetadataBranchLOD);
       const circularConnectorKeys = useDenseCircularLOD ? new Set<string>() : null;
@@ -15233,6 +15282,43 @@ export default function TreeCanvas({
           }
         }
       }
+      let liveTaxonomyKeys: Set<string> | undefined;
+      if (!isOverrideRender) {
+        liveRadialTaxonomyLabelsRef.current = {
+          camera: { ...camera },
+          labels: circularGenusLabels.filter(label => label.rank && label.key
+            && label.x >= visibleViewportLeftInset && label.x <= size.width && label.y >= 0 && label.y <= size.height),
+        };
+      } else if (isFigureExport && liveRadialTaxonomyLabelsRef.current?.camera.scale === camera.scale
+        && liveRadialTaxonomyLabelsRef.current.camera.rotation === camera.rotation) {
+        const live = liveRadialTaxonomyLabelsRef.current;
+        const dx = camera.translateX - live.camera.translateX;
+        const dy = camera.translateY - live.camera.translateY;
+        const labels = live.labels.map(label => translateScreenLabel(label, dx, dy));
+        liveTaxonomyKeys = new Set(labels.map(label => label.key!));
+        const intervals = new Map<string, Array<{ start: number; end: number }>>();
+        const labelIntervals = (label: ScreenLabel) => {
+          if (!label.clipArc || label.theta === undefined) return [];
+          const radius = (label.clipArc.innerRadiusPx + label.clipArc.outerRadiusPx) / 2;
+          ctx.font = `${label.fontSize ?? circularGenusBaseFontSize}px ${labelFontFamilies.taxonomy}`;
+          const half = (ctx.measureText(label.text).width / 2 + 2) / Math.max(1, radius);
+          return splitWrappedAngularInterval(label.theta - half, label.theta + half);
+        };
+        for (const label of labels) {
+          const used = intervals.get(label.rank!) ?? [];
+          used.push(...labelIntervals(label));
+          intervals.set(label.rank!, used);
+        }
+        circularGenusLabels = [...labels, ...circularGenusLabels.filter(label => {
+          if (!label.rank || !label.key) return true;
+          if (liveTaxonomyKeys!.has(label.key)) return false;
+          const liveX = label.x - dx, liveY = label.y - dy;
+          if (taxonomyLabelResolutionScaleRef.current === 1
+            && liveX >= visibleViewportLeftInset && liveX <= size.width && liveY >= 0 && liveY <= size.height) return false;
+          const used = intervals.get(label.rank);
+          return !used || !labelIntervals(label).some(span => used.some(other => span.start < other.end && span.end > other.start));
+        })];
+      }
       let curvedTaxonomyLabelCount = 0;
       for (let index = 0; index < circularGenusLabels.length; index += 1) {
         const label = circularGenusLabels[index];
@@ -15255,7 +15341,7 @@ export default function TreeCanvas({
         const useCurvedText = Boolean(
           label.rank
           && label.clipArc
-          && (forceTaxonomyCurvatureForExportRef.current || curvedTextShouldFollowArc(
+          && (forceTaxonomyCurvatureForExportRef.current && !liveTaxonomyKeys?.has(label.key ?? "") || curvedTextShouldFollowArc(
             labelMetrics.width,
             label.fontSize ?? circularGenusBaseFontSize,
             curvedRadiusPx,
@@ -15935,8 +16021,21 @@ export default function TreeCanvas({
           ctx.textAlign = rotateCenterScaleLabels || drawCenterRadialBar
             ? "center"
             : Math.cos(centerScaleTheta + rotationAngle) >= 0 ? "left" : "right";
-          for (let index = 0; showCentralTimeLabels && index < visibleCenterScaleBoundaries.length; index += 1) {
-            const boundary = visibleCenterScaleBoundaries[index];
+          const additional = showCentralTimeLabels ? additionalAxisLabels(
+            displayedCircularCenterScaleBoundaries, visibleCenterScaleBoundaries,
+            boundary => circularRadiusForBoundary(boundary.value) * camera.scale,
+            (boundary, fontSize) => {
+              ctx.font = fontSpec("scale", fontSize);
+              const angle = centerScaleLabelRotation - centerScaleTheta - rotationAngle;
+              const width = ctx.measureText(centerScaleLabelText(boundary.value)).width;
+              return (ctx.textAlign === "center" ? 1 : 2) * Math.abs(Math.cos(angle)) * width
+                + Math.abs(Math.sin(angle)) * fontSize * 1.15;
+            }, scaleFontSize,
+          ) : [];
+          for (const { value: boundary, fontSize } of showCentralTimeLabels ? [
+            ...visibleCenterScaleBoundaries.map(value => ({ value, fontSize: scaleFontSize })), ...additional,
+          ] : []) {
+            ctx.font = fontSpec("scale", fontSize);
             const radius = circularRadiusForBoundary(boundary.value) + (centerScaleBoundaryGapPx / camera.scale);
             const screen = centerScalePoint(radius);
             const labelX = drawCenterRadialBar
@@ -15960,7 +16059,7 @@ export default function TreeCanvas({
               labelX,
               labelY,
               "#6b7280",
-              scaleFontSize,
+              fontSize,
               labelFontFamilies.scale,
               rotateCenterScaleLabels || drawCenterRadialBar ? "middle" : Math.cos(centerScaleTheta + rotationAngle) >= 0 ? "start" : "end",
               rotateCenterScaleLabels || drawCenterRadialBar ? centerScaleLabelRotation : undefined,
@@ -16201,7 +16300,7 @@ export default function TreeCanvas({
         // Match taxonomy auto-fitting; the size control scales that result,
         // but cannot enlarge text beyond the ribbon's available space.
         const fontSize = Math.min(fitSize, Math.min(30, fitSize * 0.94) * labelScale);
-        if (fontSize >= 5 && ribbon.label) {
+        if (fontSize * labelResolution >= 5 && ribbon.label) {
           ctx.font = `${fontSize}px ${fontFamily}`;
           ctx.fillStyle = taxonomyOverlayTextColor(ribbon.color, "ribbons");
           ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -16238,27 +16337,39 @@ export default function TreeCanvas({
     }
     if (geologicLabels.length > 0) {
       ctx.save();
-      ctx.font = "11px Arial";
       ctx.fillStyle = "#263241";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (const label of geologicLabels) {
+        const baseFontSize = 11;
+        let fontSize = baseFontSize;
+        ctx.font = `${fontSize}px Arial`;
         let text = label.name;
         let width = ctx.measureText(text).width;
         if (label.abbreviate && width + 8 > label.width) {
           text = `${label.name.slice(0, 3)}.`;
           width = ctx.measureText(text).width;
         }
-        const halfX = (width * Math.abs(Math.cos(label.angle)) + 11 * Math.abs(Math.sin(label.angle))) / 2;
-        const halfY = (width * Math.abs(Math.sin(label.angle)) + 11 * Math.abs(Math.cos(label.angle))) / 2;
-        if (width + 8 > label.width || label.x - halfX < 0 || label.x + halfX > renderSize.width
+        // Keep text that already fit unchanged. Only fit newly recovered labels to their bands.
+        if (width + 8 > label.width || label.height < 16) {
+          if (labelResolution <= 1) continue;
+          text = label.name;
+          width = ctx.measureText(text).width;
+          fontSize *= Math.min(1, label.width / (width + 8), label.height / 16);
+          if (fontSize * labelResolution < 7) continue;
+          ctx.font = `${fontSize}px Arial`;
+          width = ctx.measureText(text).width;
+        }
+        const halfX = (width * Math.abs(Math.cos(label.angle)) + fontSize * Math.abs(Math.sin(label.angle))) / 2;
+        const halfY = (width * Math.abs(Math.sin(label.angle)) + fontSize * Math.abs(Math.cos(label.angle))) / 2;
+        if (label.x - halfX < 0 || label.x + halfX > renderSize.width
           || label.y - halfY < 0 || label.y + halfY > renderSize.height) continue;
         ctx.save();
         ctx.translate(label.x, label.y);
         ctx.rotate(label.angle);
         ctx.fillText(text, 0, 0);
         ctx.restore();
-        pushSceneText(text, label.x, label.y, "#263241", 11, "Arial", "middle", label.angle, undefined, "middle");
+        pushSceneText(text, label.x, label.y, "#263241", fontSize, "Arial", "middle", label.angle, undefined, "middle");
       }
       ctx.restore();
     }
@@ -16668,7 +16779,8 @@ export default function TreeCanvas({
     forceTaxonomyCurvatureForExportRef.current = true;
     attachedExportLegendRef.current = attachedLegendForCamera(frame.camera);
     const previousHistory = taxonomyLabelHistoryRef.current;
-    taxonomyLabelResolutionScaleRef.current = additionalLabels ? density : 1;
+    const previousGenusHistory = genusLabelHistoryRef.current;
+    taxonomyLabelResolutionScaleRef.current = additionalLabels ? Math.max(1, density) : 1;
     if (vector) exportCaptureRef.current = { ...frame.size, background: "#fbfcfe", elements: [] };
     try {
       draw();
@@ -16685,42 +16797,46 @@ export default function TreeCanvas({
       forceTaxonomyCurvatureForExportRef.current = false;
       attachedExportLegendRef.current = null;
       taxonomyLabelHistoryRef.current = previousHistory;
+      genusLabelHistoryRef.current = previousGenusHistory;
       draw();
     }
   }, [draw, attachedLegendForCamera]);
 
   const prepareTreeFigure = useCallback(() => {
     const source = cameraRef.current;
-    const fitted = fitCameraForMode(viewMode);
-    if (!source || !fitted || !tree) return null;
-    const viewport = getExportViewportSize();
-    const heightRatio = viewport.height / size.height;
-    let camera: CameraState = { ...fitted };
-    let spacing: number;
-    if (camera.kind === "rect" && source.kind === "rect") {
-      // Fit by a single factor so independent X/Y zoom does not get stretched.
-      const factor = Math.min(camera.scaleX / source.scaleX, camera.scaleY * heightRatio / source.scaleY);
-      const worldCenterX = (visibleViewportLeftInset + viewport.width * 0.5 - camera.translateX) / camera.scaleX;
-      const worldCenterY = (size.height * 0.5 - camera.translateY) / camera.scaleY;
-      camera.scaleX = source.scaleX * factor;
-      camera.scaleY = source.scaleY * factor;
-      camera.translateX = viewport.width * 0.5 - worldCenterX * camera.scaleX;
-      camera.translateY = viewport.height * 0.5 - worldCenterY * camera.scaleY;
-      spacing = camera.scaleY * (collapsedView?.effectiveLeafScale ?? 1);
-    } else if (camera.kind === "circular") {
-      camera.scale *= Math.min(1, heightRatio);
-      camera.translateX -= visibleViewportLeftInset;
-      camera.translateY *= heightRatio;
-      spacing = camera.scale * polarOuterRadius * polarAngleSpan / Math.max(1, polarLeafDivisor);
-    } else return null;
+    if (!source || !tree) return null;
+    const camera: CameraState = { ...source };
+    // Expand the logical canvas, not the camera. All text and stroke metrics
+    // stay in live CSS pixels until the final render is scaled for output.
+    const spacing = (camera.kind === "rect" ? camera.scaleY
+      : camera.scale * polarOuterRadius * polarAngleSpan / Math.max(1, polarLeafDivisor))
+      * (collapsedView?.effectiveLeafScale ?? 1);
     const glyphSize = Math.max(
       metadataMarkerNodes.length ? scaledMetadataMarkerSizePx(metadataMarkerSizePx, spacing) : 0,
       metadataPieNodes.length ? scaledMetadataGlyphSizePx(metadataPieSizePx, spacing) : 0,
     );
     const margin = Math.ceil(Math.max(48, glyphSize * 0.6 + 12));
-    camera.translateX += margin;
-    camera.translateY += margin;
-    const frame = { camera, size: { width: viewport.width + margin * 2, height: viewport.height + margin * 2 } };
+    let width: number;
+    let height: number;
+    if (camera.kind === "rect") {
+      const padding = rectClampPadding(camera);
+      const layout = collapsedView?.layout ?? tree.layouts[order];
+      const left = extendRectScaleToTick && scaleTickInterval && tree.isUltrametric
+        ? Math.max(0, -axisDepth(tree.rootAge - Math.ceil(tree.rootAge / scaleTickInterval) * scaleTickInterval) * camera.scaleX)
+        : 0;
+      camera.translateX = margin + left;
+      camera.translateY = margin + (padding.top ?? 0) - layout.min[tree.root] * camera.scaleY;
+      width = camera.translateX + Math.max(1, axisDepth(tree.maxDepth) * camera.scaleX) + (padding.right ?? 0) + margin;
+      height = margin * 2 + (padding.top ?? 0) + 44
+        + Math.max(1, (layout.max[tree.root] - layout.min[tree.root]) * camera.scaleY);
+    } else {
+      const radius = viewMode === "spiral"
+        ? spiralMetricsForScale(spiralVisibleTaxonomyRanksForScale(camera.scale).length, camera.scale).outerRadius * camera.scale
+        : Math.max(polarOuterRadius, tree.branchLengthMinPositive) * camera.scale + circularClampExtraRadiusPx(camera);
+      camera.translateX = camera.translateY = Math.ceil(radius + margin);
+      width = height = camera.translateX * 2;
+    }
+    const frame = { camera, size: { width: Math.ceil(width), height: Math.ceil(height) } };
     const attachedLegend = attachedLegendForCamera(frame.camera)?.layout;
     if (attachedLegend) {
       const shiftX = Math.max(0, 12 - attachedLegend.x);
@@ -16731,10 +16847,17 @@ export default function TreeCanvas({
       frame.camera.translateY += shiftY;
     }
     const reserveLegend = metadataLegendSections.length > 0 && !metadataLegendPlacement;
-    const probe = renderTreeFigurePass(frame, 1, false, false, reserveLegend).canvas;
-    const context = probe.getContext("2d");
-    if (!context) return null;
-    let bounds = imageContentBounds(context.getImageData(0, 0, probe.width, probe.height));
+    const measure = (hideLegend = false) => {
+      const density = Math.min(1, 2048 / Math.max(frame.size.width, frame.size.height));
+      const canvas = renderTreeFigurePass(frame, density, false, false, hideLegend).canvas;
+      const context = canvas.getContext("2d");
+      if (!context) return null;
+      const pixels = imageContentBounds(context.getImageData(0, 0, canvas.width, canvas.height), Math.max(2, Math.ceil(8 * density)));
+      return { context, bounds: { x: pixels.x / density, y: pixels.y / density, width: pixels.width / density, height: pixels.height / density } };
+    };
+    const probe = measure(reserveLegend);
+    if (!probe) return null;
+    let { bounds } = probe;
     const legendBounds = attachedLegendForCamera(frame.camera)?.layout;
     if (legendBounds) {
       // Include a tiny legend even if it is subpixel in the low-resolution crop probe.
@@ -16745,7 +16868,7 @@ export default function TreeCanvas({
       bounds = { x: left, y: top, width: right - left, height: bottom - top };
     }
     if (reserveLegend) {
-      const legend = layoutMetadataLegend(context, metadataLegendSections, { left: 0, ...frame.size }, metadataLegendPosition);
+      const legend = layoutMetadataLegend(probe.context, metadataLegendSections, { left: 0, ...frame.size }, metadataLegendPosition);
       if (legend) {
         // A whole-tree fit can occupy space that was empty at the live camera.
         // Place corner legends beside the complete figure, not over its tip labels.
@@ -16756,18 +16879,16 @@ export default function TreeCanvas({
           frame.camera.translateX += shift;
           frame.size.width += shift;
         }
-        const composed = renderTreeFigurePass(frame, 1).canvas;
-        const composedContext = composed.getContext("2d");
-        if (composedContext) bounds = imageContentBounds(composedContext.getImageData(0, 0, composed.width, composed.height));
+        bounds = measure()?.bounds ?? bounds;
       }
     }
     return { ...frame, bounds };
-  }, [attachedLegendForCamera, fitCameraForMode, getExportViewportSize, viewMode, tree, size.height, visibleViewportLeftInset, collapsedView?.effectiveLeafScale, polarOuterRadius, polarAngleSpan, polarLeafDivisor, metadataMarkerNodes.length, metadataMarkerSizePx, metadataPieNodes.length, metadataPieSizePx, metadataLegendSections, metadataLegendPosition, metadataLegendPlacement, renderTreeFigurePass]);
+  }, [attachedLegendForCamera, axisDepth, circularClampExtraRadiusPx, collapsedView, extendRectScaleToTick, metadataLegendPlacement, metadataLegendPosition, metadataLegendSections, metadataMarkerNodes.length, metadataMarkerSizePx, metadataPieNodes.length, metadataPieSizePx, order, polarAngleSpan, polarLeafDivisor, polarOuterRadius, rectClampPadding, renderTreeFigurePass, scaleTickInterval, spiralMetricsForScale, spiralVisibleTaxonomyRanksForScale, tree, viewMode]);
 
   const buildTreeFigureSvg = useCallback((width: number, dpi: number): string | null => {
     const frame = prepareTreeFigure();
     if (!frame) return null;
-    const { scene } = renderTreeFigurePass(frame, 1, true);
+    const { scene } = renderTreeFigurePass(frame, Math.min(1, 2048 / Math.max(frame.size.width, frame.size.height)), true);
     return scene ? buildSvgString({ ...scene, viewport: frame.bounds, outputSize: exportSizeForViewport(frame.bounds, width), outputDpi: dpi }) : null;
   }, [prepareTreeFigure, renderTreeFigurePass]);
 
@@ -16775,7 +16896,8 @@ export default function TreeCanvas({
     const frame = prepareTreeFigure();
     if (!frame) return null;
     const outputSize = exportSizeForViewport(frame.bounds, width);
-    const density = Math.max(1, outputSize.width / frame.bounds.width);
+    const density = Math.min(outputSize.width / frame.bounds.width,
+      16000 / Math.max(frame.size.width, frame.size.height), Math.sqrt(72_000_000 / (frame.size.width * frame.size.height)));
     const { canvas } = renderTreeFigurePass(frame, density, false, additionalLabels);
     const output = document.createElement("canvas");
     output.width = outputSize.width;

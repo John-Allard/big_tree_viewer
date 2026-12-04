@@ -4088,6 +4088,10 @@ export default function App() {
       useAutomaticTaxonomyRankVisibility && isAutomaticTaxonomyRank(rank) ? true
         : (taxonomyRankDisplayModes[rank] ?? (useAutomaticTaxonomyRankVisibility || taxonomyRankVisibility[rank] === false ? "hidden" : "ribbon")) === "ribbon"
     ));
+  const canExportAdditionalLabels = canExportAdditionalTaxonomyLabels || customCladeRibbons.some(ribbon => ribbon.enabled)
+    || (showScaleBars && !cladogramActive && (figureStyles.scale.showScaleBarLabels !== false
+      || (showTimeStripes && (figureStyles.scale.showTimeGuideLabels === true
+        || (timeStripeStyle === "geologic-periods" && figureStyles.scale.showGeologicPeriodLabels !== false)))));
   const phylopicHasViewportRankInfo = phylopicViewportRanks.length > 0;
   const phylopicHasSelectedVisibleRank = phylopicSelectableRanks.some((rank) => (
     phylopicRankSelection[rank] && (!phylopicHasViewportRankInfo || phylopicViewportRankSet.has(rank))
@@ -8752,10 +8756,10 @@ export default function App() {
               </label>
               {exportViewFormat === "png" ? (
                 <>
-                  {canExportAdditionalTaxonomyLabels ? (
-                    <label className="label-style-inline-toggle" title="Use the PNG resolution to include additional readable labels inside the taxonomy ribbons. Keeps the same export framing and selected ranks; labels must still fit without overlap.">
+                  {canExportAdditionalLabels ? (
+                    <label className="label-style-inline-toggle" title="Include more readable ribbon, geologic period, and time-scale labels when they fit at the PNG resolution. Leaves existing labels in place and does not turn on disabled labels.">
                       <input type="checkbox" checked={exportAdditionalTaxonomyLabels} onChange={event => setExportAdditionalTaxonomyLabels(event.target.checked)} />
-                      Show additional taxonomy labels at export resolution
+                      Show additional labels at export resolution
                     </label>
                   ) : null}
                 </>
@@ -11641,7 +11645,7 @@ export default function App() {
           exportPngWidth={exportPngWidth}
           exportFigureDpi={exportFigureDpi}
           exportPngHeight={exportPngHeight}
-          exportPngAdditionalTaxonomyLabels={canExportAdditionalTaxonomyLabels && exportAdditionalTaxonomyLabels}
+          exportPngAdditionalTaxonomyLabels={canExportAdditionalLabels && exportAdditionalTaxonomyLabels}
           automationExportRequest={automationExportRequest}
           sessionStateRequest={sessionStateRequest}
           sessionRestoreRequest={sessionRestoreRequest}

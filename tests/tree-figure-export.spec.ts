@@ -1,6 +1,59 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
+test("radial figure preserves visible period, time and taxonomy labels at the live scale", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 1100 });
+  const newick = "((Alpha_one:50,Alpha_two:50):1480,(Beta_one:50,Beta_two:50):1480)Root;";
+  await page.goto(`/?${new URLSearchParams({ btv_newick: newick, btv_view: "circular" })}`);
+  await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
+  await page.evaluate(() => {
+    const app = window.__BIG_TREE_VIEWER_APP_TEST__!;
+    app.setTimeStripeStyle("geologic-periods");
+    app.setShowCircularCenterRadialScaleBar(true);
+    app.setMockTaxonomy();
+    app.setTaxonomyRankVisibilityForTest("genus", true);
+  });
+  await page.waitForFunction(() => {
+    const radial = window.__BIG_TREE_VIEWER_RENDER_DEBUG__?.circular;
+    return Number(radial?.taxonomyPlacedLabelCount) > 0 && radial?.branchRenderMode !== "clade-sectors";
+  });
+  const recordings = await page.evaluateHandle(() => {
+    const draws = { live: [] as string[], export: [] as string[] };
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (
+      this: CanvasRenderingContext2D, ...args: Parameters<typeof fillText>
+    ) {
+      const [text] = args;
+      if (this.fillStyle === "#263241" || this.fillStyle === "#6b7280" || /^(Alpha|Beta)$/i.test(text)) {
+        if (this.canvas.isConnected) draws.live.push(JSON.stringify([this.fillStyle, text, this.font]));
+        else if (this.canvas.width >= 1800) draws.export.push(JSON.stringify([this.fillStyle, text, this.font]));
+      }
+      Reflect.apply(fillText, this, args);
+    };
+    const canvas = window.__BIG_TREE_VIEWER_CANVAS_TEST__!;
+    const camera = canvas.getCamera()!;
+    if (camera.kind !== "circular") throw new Error("Expected radial tree");
+    canvas.setCircularCamera({ scale: Number(camera.scale) * 0.91 });
+    return draws;
+  });
+  const live = (await recordings.jsonValue()).live;
+  expect(live.some(entry => entry.includes("#263241"))).toBe(true);
+  expect(live.some(entry => entry.includes("#6b7280"))).toBe(true);
+  expect(live.some(entry => /alpha|beta/i.test(entry))).toBe(true);
+
+  await page.getByRole("button", { name: "Export View", exact: true }).click();
+  await page.getByLabel("Width px").fill("1800");
+  for (const additional of [false, true]) {
+    await page.getByRole("checkbox", { name: "Show additional labels at export resolution" }).setChecked(additional);
+    await recordings.evaluate(draws => { draws.export = []; });
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    expect((await readFile((await (await download).path())!)).readUInt32BE(16)).toBe(1800);
+    const exported = (await recordings.jsonValue()).export;
+    expect([...new Set(live)].filter(label => !exported.includes(label))).toEqual([]);
+  }
+});
+
 for (const mode of ["rectangular", "circular"]) for (const zoom of [0.6, 1.4]) {
   test(`${mode} dragged legend stays attached to the tree at ${zoom}x zoom`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1200, height: 800 });
@@ -69,7 +122,7 @@ for (const mode of ["rectangular", "circular"]) for (const zoom of [0.6, 1.4]) {
 }
 
 for (const mode of ["rectangular", "circular", "fan"]) {
-  test(`${mode} whole-tree export retains metadata after refitting a zoomed view`, async ({ page }, testInfo) => {
+  test(`${mode} whole-tree export retains metadata beyond the zoomed viewport`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1200, height: 800 });
     const subtree = (start: number, count: number): string => count === 1 ? `Tip_${start}:1000`
       : `(${subtree(start, count / 2)},${subtree(start + count / 2, count / 2)})Node_${start}_${count}:1000`;

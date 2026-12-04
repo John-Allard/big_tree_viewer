@@ -80,11 +80,11 @@ for (const mode of ["rectangular", "circular", "fan", "spiral"]) {
     const tipCount = mode === "spiral" ? 1000 : mode === "rectangular" ? 160 : mode === "fan" ? 300 : 600;
     const newick = `(${Array.from({ length: tipCount }, (_, i) => `Species_${i}:1`).join(",")})Root;`;
     await page.route("**/label-tree.nwk", route => route.fulfill({ body: newick }));
-    await page.goto(`/?btv_newick_url=/label-tree.nwk&btv_view=${mode}`);
+    await page.goto(`/?btv_newick_url=/label-tree.nwk&btv_view=${mode}&btv_scale_bars=false`);
     await page.waitForFunction(() => Boolean(window.__BIG_TREE_VIEWER_CANVAS_TEST__?.getCamera()));
     await page.getByRole("button", { name: "Export View", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Export view settings" });
-    const checkbox = dialog.getByLabel("Show additional taxonomy labels at export resolution");
+    const checkbox = dialog.getByLabel("Show additional labels at export resolution");
     await expect(checkbox).toHaveCount(0);
     await page.evaluate(() => {
       const app = window.__BIG_TREE_VIEWER_APP_TEST__!;
