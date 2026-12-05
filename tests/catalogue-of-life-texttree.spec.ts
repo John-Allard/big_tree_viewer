@@ -267,10 +267,8 @@ test("Catalogue of Life can be selected, loaded, and mapped through the Taxonomy
 
   const loadedStatus = page.getByText(/Mapped 3 of 4 tips with Catalogue of Life/);
   await expect(loadedStatus).toBeVisible();
-  const statusPrecedesSourceSelector = await loadedStatus.evaluate((status, selector) => (
-    Boolean(status.compareDocumentPosition(selector as Node) & Node.DOCUMENT_POSITION_FOLLOWING)
-  ), await page.getByLabel("Taxonomy source").elementHandle());
-  expect(statusPrecedesSourceSelector).toBe(true);
+  await expect(page.getByRole("button", { name: "Remap Taxonomy" })).toBeEnabled();
+  await expect(page.locator(".taxonomy-mapping-action + .status-line")).toHaveText(/Mapped 3 of 4 tips with Catalogue of Life/);
 
   await expect(page.getByText(/1 of 4 tips \(25%\) were not mapped to Catalogue of Life/)).toBeVisible();
   await page.getByRole("button", { name: "Collapse unmapped tips warning" }).click();

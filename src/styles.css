@@ -2778,6 +2778,27 @@ button.secondary {
   text-align: right;
 }
 
+.taxonomy-mapping-action,
+.taxonomy-mapping-feedback {
+  display: grid;
+}
+
+.taxonomy-mapping-feedback {
+  align-content: center;
+  gap: 0.35rem;
+  min-height: 2.5rem;
+}
+
+.taxonomy-mapping-feedback .status-line {
+  margin: 0;
+}
+
+.taxonomy-archive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+}
+
 .status-warning {
   padding: 0.55rem 0.6rem;
   border: 1px solid rgba(217, 119, 6, 0.24);

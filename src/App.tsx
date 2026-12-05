@@ -2376,6 +2376,7 @@ export default function App() {
   const [taxonomyLinkedFilePermission, setTaxonomyLinkedFilePermission] = useState<PermissionState | null>(null);
   const [taxonomyArchiveMetadata, setTaxonomyArchiveMetadata] = useState<TaxonomyArchiveMetadata | null>(null);
   const [taxonomyLoading, setTaxonomyLoading] = useState(false);
+  const [taxonomyMappingActionPending, setTaxonomyMappingActionPending] = useState(false);
   const [taxonomyProgress, setTaxonomyProgress] = useState<TaxonomyWorkProgress | "resolving" | null>(null);
   const [taxonomyStatus, setTaxonomyStatus] = useState("");
   const [taxonomyError, setTaxonomyError] = useState<string | null>(null);
@@ -4728,6 +4729,7 @@ export default function App() {
       const message = error instanceof Error ? error.message : String(error);
       taxonomyMappingFailureMessageRef.current = message;
       setTaxonomyError(message);
+      setTaxonomyStatus("");
       setTaxonomyMappingWarning("");
       appendDiagnostic("taxonomy-mapping-failed", {
         message,
@@ -7616,7 +7618,7 @@ export default function App() {
       setTaxonomyLoading(true);
       const sourceConfig = TAXONOMY_SOURCE_CONFIG[taxonomySource];
       setTaxonomyStatus(`Downloading a new ${sourceConfig.label} archive...`);
-      const response = await fetch(sourceConfig.archiveUrl);
+      const response = await fetch(sourceConfig.archiveUrl, { cache: "no-cache" });
       if (!response.ok) {
         throw new Error(`Taxonomy download failed with HTTP ${response.status}.`);
       }
@@ -7662,10 +7664,11 @@ export default function App() {
       return null;
     }
     const mappingSource = sourceOverride ?? taxonomySource;
+    const requestedRanks = [...DEFAULT_TAXONOMY_RANKS, ...selectedAdditionalTaxonomyRanks];
     if (mappingSource === "ncbi" && metadataTaxIdColumn && metadataTable) {
       try {
         const tips = buildMetadataTaxIdTips(tree, metadataTable.rows, metadataKeyColumn, metadataTaxIdColumn);
-        const result = await runStandardTaxonomyMappingForTree(tree, treeSignature, useLowMemoryTaxonomyMapping, true, "ncbi", "ncbi-taxid", [...DEFAULT_TAXONOMY_RANKS], tips);
+        const result = await runStandardTaxonomyMappingForTree(tree, treeSignature, useLowMemoryTaxonomyMapping, true, "ncbi", "ncbi-taxid", requestedRanks, tips);
         if (result) metadataTaxIdMappingRef.current = { tree, table: metadataTable, key: metadataKeyColumn, column: metadataTaxIdColumn };
         return result;
       } catch (error) {
@@ -7673,8 +7676,8 @@ export default function App() {
         return null;
       }
     }
-    return await runStandardTaxonomyMappingForTree(tree, treeSignature, useLowMemoryTaxonomyMapping, true, mappingSource, taxonomyIdentifierMode);
-  }, [metadataTaxIdColumn, metadataTable, metadataKeyColumn, runStandardTaxonomyMappingForTree, taxonomyIdentifierMode, taxonomySource, tree, treeSignature, useLowMemoryTaxonomyMapping]);
+    return await runStandardTaxonomyMappingForTree(tree, treeSignature, useLowMemoryTaxonomyMapping, true, mappingSource, taxonomyIdentifierMode, requestedRanks);
+  }, [metadataTaxIdColumn, metadataTable, metadataKeyColumn, runStandardTaxonomyMappingForTree, selectedAdditionalTaxonomyRanks, taxonomyIdentifierMode, taxonomySource, tree, treeSignature, useLowMemoryTaxonomyMapping]);
 
   const applyCustomMetadataTaxonomy = useCallback((): void => {
     if (!tree || !metadataTable) return;
@@ -7701,8 +7704,10 @@ export default function App() {
     && taxonomyMapSource(taxonomyMap) === taxonomySource
     && taxonomyMapIdentifierMode(taxonomyMap) === taxonomyIdentifierMode,
   );
+  const canRemapTaxonomy = Boolean(tree && taxonomyCached && taxonomyMap
+    && taxonomyMap.mappingOrigin !== "metadata-ranks" && taxonomyMapSource(taxonomyMap) === taxonomySource);
   const canLoadSelectedCachedTaxonomyMapping = Boolean(tree && !metadataTaxIdColumn
-    && selectedSourceCachedTaxonomyMap && !selectedSourceTaxonomyLoaded);
+    && selectedSourceCachedTaxonomyMap && !selectedSourceTaxonomyLoaded && !canRemapTaxonomy);
   const taxonomyArchiveIsStale = Boolean(
     taxonomyCached
     && taxonomyArchiveMetadata
@@ -7713,7 +7718,7 @@ export default function App() {
     if (!tree || !treeSignature) {
       return null;
     }
-    if (!metadataTaxIdColumn && selectedSourceCachedTaxonomyMap && !selectedSourceTaxonomyLoaded) {
+    if (canLoadSelectedCachedTaxonomyMapping && selectedSourceCachedTaxonomyMap) {
       if (selectedSourceCachedTaxonomyMap.mappingOrigin === "metadata-display-names") metadataDisplayNameMappingRef.current = { tree, ...taxonomyDisplayNameContextRef.current };
       setTaxonomyMap(selectedSourceCachedTaxonomyMap);
       setTaxonomyEnabled(true);
@@ -7725,8 +7730,13 @@ export default function App() {
       });
       return selectedSourceCachedTaxonomyMap;
     }
-    return await runTaxonomyMapping();
-  }, [metadataTaxIdColumn, runTaxonomyMapping, selectedSourceCachedTaxonomyMap, selectedSourceTaxonomyLoaded, taxonomyIdentifierMode, taxonomySource, tree, treeSignature, taxonomyMappingCacheKey]);
+    setTaxonomyMappingActionPending(true);
+    try {
+      return await runTaxonomyMapping();
+    } finally {
+      setTaxonomyMappingActionPending(false);
+    }
+  }, [canLoadSelectedCachedTaxonomyMapping, runTaxonomyMapping, selectedSourceCachedTaxonomyMap, taxonomyIdentifierMode, taxonomySource, tree, treeSignature, taxonomyMappingCacheKey]);
 
   const selectTaxonomySource = useCallback((source: TaxonomySource): void => {
     if (source === taxonomySource) {
@@ -8663,6 +8673,24 @@ export default function App() {
       }
     });
   }, [downloadCurrentTreeNewick, fitCurrentView, hideSidebar, loadSession, resetExportOptions, saveSession, setDataOpen, showSidebar, sidebarVisible, toggleViewerFullscreen]);
+
+  const hasTaxonomyMappingAction = !customTaxonomySelected && Boolean(
+    taxonomyMappingActionPending || selectedSourceTaxonomyLoaded || canLoadSelectedCachedTaxonomyMapping || taxonomyCached,
+  );
+  const taxonomyFeedback = (
+    <>
+      {taxonomyLoading && taxonomyProgress === "resolving" ? (
+        <div className="loading-progress" aria-hidden="true"><span /></div>
+      ) : null}
+      {taxonomyStatus ? <p className="status-line" role="status">{taxonomyStatus}</p> : null}
+      {taxonomyLoading && taxonomyProgress && taxonomyProgress !== "resolving" ? (
+        <div className="taxonomy-progress">
+          <progress aria-label={taxonomyStatus} value={taxonomyProgress.completed} max={taxonomyProgress.total} />
+          <span aria-hidden="true">{Math.floor(100 * taxonomyProgress.completed / taxonomyProgress.total)}%</span>
+        </div>
+      ) : null}
+    </>
+  );
 
   return (
     <div
@@ -10099,16 +10127,7 @@ export default function App() {
 
         <PanelSection title="Taxonomy" isOpen={taxonomyOpen} onToggle={() => setTaxonomyOpen(!taxonomyOpen)} tourId="taxonomy">
           <div className="search-controls">
-            {taxonomyLoading && taxonomyProgress === "resolving" ? (
-              <div className="loading-progress" aria-hidden="true"><span /></div>
-            ) : null}
-            {taxonomyStatus ? <p className="status-line" role="status">{taxonomyStatus}</p> : null}
-            {taxonomyLoading && taxonomyProgress && taxonomyProgress !== "resolving" ? (
-              <div className="taxonomy-progress">
-                <progress aria-label={taxonomyStatus} value={taxonomyProgress.completed} max={taxonomyProgress.total} />
-                <span aria-hidden="true">{Math.floor(100 * taxonomyProgress.completed / taxonomyProgress.total)}%</span>
-              </div>
-            ) : null}
+            {!hasTaxonomyMappingAction ? taxonomyFeedback : null}
             <label title="Choose a taxonomy database or import custom taxonomy from metadata rank columns.">
               Taxonomy source
               <select
@@ -10200,7 +10219,7 @@ export default function App() {
                 Detected explicit NCBI Taxonomy IDs. Supported forms include <code>taxid=9606</code>, <code>_taxid_9606</code>, <code>_tx9606</code>, <code>|taxid=9606</code>, and a bare numeric ID such as <code>9606</code>.
               </p>
             ) : null}
-            {!selectedSourceMappingCacheChecked && tree ? (
+            {!selectedSourceMappingCacheChecked && tree && !canRemapTaxonomy ? (
               <p className="status-line">Checking for a saved mapping for this tree...</p>
             ) : canLoadSelectedCachedTaxonomyMapping ? (
               <p className="status-line">A saved {TAXONOMY_SOURCE_CONFIG[taxonomySource].label} mapping is available for this tree.</p>
@@ -10253,33 +10272,56 @@ export default function App() {
                 )}
               </>
             )}
-            {selectedSourceTaxonomyLoaded || canLoadSelectedCachedTaxonomyMapping || taxonomyCached ? (
-              <div className="button-row">
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={taxonomyLoading || !tree || selectedSourceTaxonomyLoaded}
-                  title={disabledControlTitle(
-                    taxonomyLoading
-                      ? "Taxonomy mapping is already running."
-                      : !tree
-                        ? "Load a tree first."
-                        : selectedSourceTaxonomyLoaded
-                          ? `The ${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} mapping is already loaded for this tree.`
-                        : undefined,
-                  ) ?? (canLoadSelectedCachedTaxonomyMapping
-                    ? `Restore the saved ${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} mapping for this exact tree.`
-                    : taxonomyIdentifierMode === "ncbi-taxid"
-                      ? "Map explicit NCBI TaxID suffixes at the ends of tip labels."
-                      : `Match complete species names or leading Genus_species labels to ${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} so taxonomy labels, coloring, and silhouettes can be used.`)}
-                  onClick={() => void loadOrRunTaxonomyMapping()}
-                >
-                  {selectedSourceTaxonomyLoaded
-                    ? `${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} Loaded`
-                    : canLoadSelectedCachedTaxonomyMapping
-                      ? "Load Taxonomy Mapping"
-                      : "Run Taxonomy Mapping"}
+            {hasTaxonomyMappingAction ? (
+              <div className="taxonomy-mapping-action">
+                {taxonomyMappingActionPending ? (
+                  <div className="taxonomy-mapping-feedback">{taxonomyFeedback}</div>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={taxonomyLoading || !tree || (selectedSourceTaxonomyLoaded && !canRemapTaxonomy)}
+                    title={disabledControlTitle(
+                      taxonomyLoading
+                        ? "Taxonomy mapping is already running."
+                        : !tree
+                          ? "Load a tree first."
+                          : selectedSourceTaxonomyLoaded && !canRemapTaxonomy
+                            ? `The ${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} mapping is already loaded for this tree.`
+                            : undefined,
+                    ) ?? (canRemapTaxonomy
+                      ? "Run a fresh mapping with the active taxonomy archive and current tip label or TaxID settings."
+                      : canLoadSelectedCachedTaxonomyMapping
+                      ? `Restore the saved ${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} mapping for this exact tree.`
+                      : taxonomyIdentifierMode === "ncbi-taxid"
+                        ? "Map explicit NCBI TaxID suffixes at the ends of tip labels."
+                        : `Match complete species names or leading Genus_species labels to ${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} so taxonomy labels, coloring, and silhouettes can be used.`)}
+                    onClick={() => void loadOrRunTaxonomyMapping()}
+                  >
+                    {canRemapTaxonomy
+                      ? "Remap Taxonomy"
+                      : selectedSourceTaxonomyLoaded
+                      ? `${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} Loaded`
+                      : canLoadSelectedCachedTaxonomyMapping
+                        ? "Load Taxonomy Mapping"
+                        : "Run Taxonomy Mapping"}
+                  </button>
+                )}
+              </div>
+            ) : null}
+            {hasTaxonomyMappingAction && !taxonomyMappingActionPending ? taxonomyFeedback : null}
+            {taxonomyCached ? (
+              <div className="taxonomy-archive-actions">
+                <button type="button" className="text-link-button" disabled={taxonomyLoading}
+                  onClick={() => void chooseTaxonomyArchiveFile()}>
+                  Choose a different taxonomy file
                 </button>
+                {!taxonomyArchiveIsStale ? (
+                  <button type="button" className="text-link-button" disabled={taxonomyLoading}
+                    onClick={() => void downloadTaxonomy()}>
+                    Download latest taxonomy
+                  </button>
+                ) : null}
               </div>
             ) : null}
             {taxonomyArchiveIsStale && taxonomyArchiveMetadata ? (

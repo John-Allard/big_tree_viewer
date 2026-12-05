@@ -116,16 +116,21 @@ for (const mode of ["launch", "manual"] as const) test(`NCBI maps microbial disp
   const names = [[1, "root"], [2, "Bacteria"], [6, "Enterobacteriaceae"], [7, "Escherichia"], [8, "Escherichia coli"], [9, "Salmonella"], [10, "Salmonella enterica"]].map(([id, name]) => `${id}\t|\t${name}\t|\t\t|\tscientific name\t|`).join("\n");
   const archive = Buffer.from(zipSync({ "nodes.dmp": strToU8(nodes), "names.dmp": strToU8(names) }));
   await page.route("https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdmp.zip", route => route.fulfill({ status: 200, contentType: "application/zip", body: archive }));
-  await load(page, { text: "sequence_id,display_name\nsample1,Escherichia coli A\nsample2,Escherichia_coli_B\nsample3,Salmonella enterica C\nsample4,Salmonella_enterica_D\n", tipLabelColumn: mode === "launch" ? "display_name" : "" }, { customCladeRibbons: ribbons }, { runMapping: true, allowDownload: true });
+  const namesCsv = "sequence_id,display_name\nsample1,Escherichia coli A\nsample2,Escherichia_coli_B\nsample3,Salmonella enterica C\nsample4,Salmonella_enterica_D\n";
+  await load(page, { text: mode === "launch" ? namesCsv : csv, tipLabelColumn: mode === "launch" ? "display_name" : "" }, { customCladeRibbons: ribbons }, { runMapping: true, allowDownload: true });
   await expect.poll(() => page.evaluate(() => window.__BIG_TREE_VIEWER_APP_TEST__!.getState().customCladeRibbons)).toEqual(ribbons);
   if (mode === "manual") {
     await expect.poll(() => page.evaluate(() => window.__BIG_TREE_VIEWER_APP_TEST__!.getTaxonomyMapForTest()?.mappedCount)).toBe(0);
     await openPanel(page, "Visual Options");
     await page.getByRole("button", { name: "Tip labels settings", exact: true }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Open label mapping file", exact: true }).click();
+    await (await chooser).setFiles({ name: "names.csv", mimeType: "text/csv", buffer: Buffer.from(namesCsv) });
+    await expect.poll(() => page.evaluate(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().metadataFileName)).toBe("names.csv");
     await page.getByRole("combobox", { name: "Tip label source", exact: true }).selectOption("display_name");
     await page.getByRole("button", { name: "Close Tip labels settings", exact: true }).click();
     await openPanel(page, "Taxonomy");
-    const run = page.getByRole("button", { name: "Run Taxonomy Mapping", exact: true });
+    const run = page.getByRole("button", { name: "Remap Taxonomy", exact: true });
     await expect(run).toBeEnabled();
     await run.click();
   }
@@ -159,14 +164,14 @@ for (const mode of ["launch", "manual"] as const) test(`NCBI maps microbial disp
     return cache.getCachedTaxonomyMapping(key);
   });
   expect(displayCache?.mappedCount).toBe(4);
-  const payload = { newick, metadata: { text: "sequence_id,display_name\nsample1,Escherichia coli A\nsample2,Escherichia_coli_B\nsample3,Salmonella enterica C\nsample4,Salmonella_enterica_D\n", keyColumn: "sequence_id", tipLabelColumn: "display_name" }, visual: { viewMode: "rectangular", customCladeRibbons: ribbons } };
+  const payload = { newick, metadata: { text: namesCsv, keyColumn: "sequence_id", tipLabelColumn: "display_name" }, visual: { viewMode: "rectangular", customCladeRibbons: ribbons } };
   await page.goto(`/?btv_payload=${Buffer.from(JSON.stringify(payload)).toString("base64url")}`);
   await expect.poll(() => page.evaluate(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().taxonomyMappedCount)).toBe(4);
   await page.reload();
   await expect.poll(() => page.evaluate(() => window.__BIG_TREE_VIEWER_APP_TEST__!.getState().taxonomyMappedCount)).toBe(4);
   await expect(page.getByText(/0 mapped tips|4 of 4 tips.*not mapped/)).toHaveCount(0);
   await openPanel(page, "Taxonomy");
-  await expect(page.getByRole("button", { name: "NCBI Taxonomy Loaded", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Remap Taxonomy", exact: true })).toBeEnabled();
 });
 
 test("mapping buttons load a shared table and label source lives in tip settings", async ({ page }) => {

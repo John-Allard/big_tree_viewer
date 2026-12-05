@@ -58,10 +58,19 @@ test("the taxonomy progress bar reports bytes and tips processed, not elapsed ti
   const chosen = page.waitForEvent("filechooser");
   await taxonomy.getByRole("button", { name: "Already have taxdmp.zip? Choose it" }).click();
   await (await chosen).setFiles({ name: "taxdmp.zip", mimeType: "application/zip", buffer: archive });
-  await taxonomy.getByRole("button", { name: "Run Taxonomy Mapping" }).click();
+  await expect(taxonomy.getByText("Taxonomy data is ready.")).toBeVisible();
+  const action = taxonomy.locator(".taxonomy-mapping-action");
+  const runButton = action.getByRole("button", { name: "Run Taxonomy Mapping" });
+  const relativeTop = (element: Element) => element.getBoundingClientRect().top
+    - element.closest('[data-tour="taxonomy"]')!.getBoundingClientRect().top;
+  await expect(runButton).toBeEnabled();
+  const buttonTop = await runButton.evaluate(relativeTop);
+  await runButton.click();
 
-  const bar = taxonomy.getByRole("progressbar", { name: "Matching tip names or IDs..." });
+  const bar = action.getByRole("progressbar", { name: "Matching tip names or IDs..." });
   await expect(bar).toHaveAttribute("value", "128");
+  await expect(runButton).toHaveCount(0);
+  expect(await action.evaluate(relativeTop)).toBeCloseTo(buttonTop, 0);
   await expect(bar).toHaveAttribute("max", String(tipCount));
   await expect(taxonomy.getByText("24%", { exact: true })).toBeVisible();
   const trackStyle = (element: Element) => {
@@ -87,7 +96,7 @@ test("the taxonomy progress bar reports bytes and tips processed, not elapsed ti
   await expect(taxonomy.getByRole("status")).toHaveText("Resolving ambiguities...");
   await expect(taxonomy.locator(".loading-progress + .status-line")).toHaveText("Resolving ambiguities...");
   await expect(taxonomy.getByRole("progressbar")).toHaveCount(0);
-  const activity = taxonomy.locator(".loading-progress span");
+  const activity = action.locator(".loading-progress span");
   await expect(activity).toBeVisible();
   expect(await taxonomy.locator(".loading-progress").evaluate(trackStyle)).toEqual(measuredTrack);
   await expect(activity).toHaveCSS("animation-name", "loading-progress-slide");
@@ -96,6 +105,8 @@ test("the taxonomy progress bar reports bytes and tips processed, not elapsed ti
   await page.evaluate(() => window.__releaseTaxonomyProgress!());
   await expect(taxonomy.getByText(`Mapped 260 of ${tipCount} tips with NCBI Taxonomy.`)).toBeVisible();
   await expect(activity).toHaveCount(0);
+  await expect(action.getByRole("button", { name: "Remap Taxonomy" })).toBeEnabled();
+  await expect(runButton).toHaveCount(0);
 
   const stages = await page.evaluate(() => window.__taxonomyWorkerProgress!);
   for (const [message, total] of [["Parsing taxonomy nodes...", nodes.length], ["Parsing taxonomy names...", names.length], ["Matching tip names or IDs...", tipCount]] as const) {
@@ -106,3 +117,70 @@ test("the taxonomy progress bar reports bytes and tips processed, not elapsed ti
   }
   expect(stages.find(stage => stage.message === "Resolving ambiguities...")).toEqual({ message: "Resolving ambiguities...", progress: undefined });
 });
+
+test("the mapping button is available again after mapping fails", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "showOpenFilePicker", { configurable: true, value: undefined });
+  });
+  await page.goto("/?btv_api=1");
+  await page.locator('input[type="file"][accept*=".btvsession"]').setInputFiles({
+    name: "tree.nwk", mimeType: "text/plain", buffer: Buffer.from("(Demo_alba:1,Demo_rubra:1);"),
+  });
+  await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
+  const taxonomy = page.locator('[data-tour="taxonomy"]');
+  await taxonomy.getByRole("button", { name: /Taxonomy/ }).first().click();
+  const chosen = page.waitForEvent("filechooser");
+  await taxonomy.getByRole("button", { name: "Already have taxdmp.zip? Choose it" }).click();
+  await (await chosen).setFiles({
+    name: "taxdmp.zip", mimeType: "application/zip",
+    buffer: Buffer.from(zipSync({ "unrelated.txt": strToU8("not taxonomy data") })),
+  });
+  const runButton = taxonomy.locator(".taxonomy-mapping-action").getByRole("button", { name: "Run Taxonomy Mapping" });
+  await runButton.click();
+  await expect(taxonomy.getByText(/Taxonomy archive did not contain/)).toBeVisible();
+  await expect(runButton).toBeEnabled();
+  await expect(taxonomy.getByRole("status")).toHaveCount(0);
+  await expect(taxonomy.getByRole("progressbar")).toHaveCount(0);
+});
+
+for (const method of ["local file", "download"] as const) {
+  test(`remapping uses the replacement taxonomy archive from a ${method}`, async ({ page }) => {
+    const updatedArchive = Buffer.from(zipSync({
+      "nodes.dmp": strToU8("1\t|\t1\t|\tno rank\t|\n2\t|\t1\t|\tgenus\t|\n3\t|\t2\t|\tspecies\t|\n4\t|\t1\t|\tgenus\t|\n5\t|\t4\t|\tspecies\t|\n"),
+      "names.dmp": strToU8("1\t|\troot\t|\t\t|\tscientific name\t|\n2\t|\tDemo\t|\t\t|\tscientific name\t|\n3\t|\tDemo alba\t|\t\t|\tscientific name\t|\n4\t|\tExtra\t|\t\t|\tscientific name\t|\n5\t|\tExtra rubra\t|\t\t|\tscientific name\t|\n"),
+    }));
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "showOpenFilePicker", { configurable: true, value: undefined });
+      Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
+    });
+    await page.route("https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdmp.zip", route =>
+      route.fulfill({ contentType: "application/zip", body: updatedArchive }));
+    await page.goto(`/?${new URLSearchParams({ btv_newick: "(Demo_alba:1,Extra_rubra:1);" })}`);
+    await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
+    const taxonomy = page.locator('[data-tour="taxonomy"]');
+    await taxonomy.getByRole("button", { name: /Taxonomy/ }).first().click();
+    const chooseFile = async (button: string, buffer: Buffer) => {
+      const chosen = page.waitForEvent("filechooser");
+      await taxonomy.getByRole("button", { name: button, exact: true }).click();
+      await (await chosen).setFiles({ name: "taxdmp.zip", mimeType: "application/zip", buffer });
+    };
+    await chooseFile("Already have taxdmp.zip? Choose it", archive);
+    await taxonomy.getByRole("button", { name: "Run Taxonomy Mapping", exact: true }).click();
+    await expect(taxonomy.getByRole("status")).toHaveText("Mapped 1 of 2 tips with NCBI Taxonomy.");
+
+    if (method === "local file") {
+      await chooseFile("Choose a different taxonomy file", updatedArchive);
+    } else {
+      const download = page.waitForEvent("download");
+      await taxonomy.getByRole("button", { name: "Download latest taxonomy", exact: true }).click();
+      expect((await download).suggestedFilename()).toBe("taxdmp.zip");
+    }
+    const mappedCount = () => page.evaluate(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getTaxonomyMapForTest()?.mappedCount);
+    const remapButton = taxonomy.getByRole("button", { name: "Remap Taxonomy", exact: true });
+    await expect(remapButton).toBeEnabled();
+    expect(await mappedCount()).toBe(1);
+    await remapButton.click();
+    await expect(taxonomy.getByRole("status")).toHaveText("Mapped 2 of 2 tips with NCBI Taxonomy.");
+    expect(await mappedCount()).toBe(2);
+  });
+}
