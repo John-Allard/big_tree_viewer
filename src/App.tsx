@@ -856,16 +856,12 @@ function chooseTaxonomyArchiveWithFileInput(): Promise<File | null> {
         return;
       }
       settled = true;
-      window.removeEventListener("focus", onWindowFocus);
       input.remove();
       resolve(file);
     };
-    const onWindowFocus = (): void => {
-      window.setTimeout(() => finish(input.files?.[0] ?? null), 0);
-    };
+    // Focus can return before the browser updates the selected files.
     input.addEventListener("change", () => finish(input.files?.[0] ?? null), { once: true });
     input.addEventListener("cancel", () => finish(null), { once: true });
-    window.addEventListener("focus", onWindowFocus, { once: true });
     input.click();
   });
 }

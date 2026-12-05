@@ -32,6 +32,9 @@ export default defineConfig({
         launchOptions: systemChromePath ? { executablePath: systemChromePath } : undefined,
       },
     },
+    ...(process.env.PLAYWRIGHT_INCLUDE_FIREFOX === "1"
+      ? [{ name: "firefox", use: { ...devices["Desktop Firefox"] } }]
+      : []),
     ...(process.env.PLAYWRIGHT_INCLUDE_WEBKIT === "1"
       ? [
           {

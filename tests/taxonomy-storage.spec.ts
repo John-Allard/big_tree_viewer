@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { strToU8, zipSync } from "fflate";
 
 const taxonomyUrl = "https://ftp.ncbi.nlm.nih.gov/pub/taxonomy/taxdmp.zip";
 
@@ -129,6 +130,38 @@ test("selecting an existing taxonomy file does not request another archive", asy
   await expect(page.getByRole("button", { name: "NCBI Taxonomy Loaded" })).toBeDisabled();
   expect(downloadRequested).toBe(false);
   expect(await browserCacheContainsArchive(page)).toBe(false);
+});
+
+test("fallback taxonomy picker accepts a selection after focus returns and maps without downloading", async ({ page }) => {
+  const archive = Buffer.from(zipSync({
+    "nodes.dmp": strToU8("1\t|\t1\t|\tno rank\t|\n2\t|\t1\t|\tgenus\t|\n3\t|\t2\t|\tspecies\t|\n"),
+    "names.dmp": strToU8("1\t|\troot\t|\t\t|\tscientific name\t|\n2\t|\tDemo\t|\t\t|\tscientific name\t|\n3\t|\tDemo alba\t|\t\t|\tscientific name\t|\n"),
+  }));
+  let downloads = 0;
+  await page.route(taxonomyUrl, route => {
+    downloads++;
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "showOpenFilePicker", { configurable: true, value: undefined });
+  });
+  await page.goto(`/?${new URLSearchParams({ btv_newick: "(Demo_alba:1,Demo_alba:1);" })}`);
+  await page.waitForFunction(() => window.__BIG_TREE_VIEWER_APP_TEST__?.getState().treeLoaded);
+  const taxonomy = page.locator('[data-tour="taxonomy"]');
+  await taxonomy.getByRole("button", { name: /Taxonomy/ }).first().click();
+  const chosen = page.waitForEvent("filechooser");
+  await taxonomy.getByRole("button", { name: "Already have taxdmp.zip? Choose it" }).click();
+  const chooser = await chosen;
+  await chooser.element().evaluate(() => new Promise<void>(resolve => {
+    window.dispatchEvent(new Event("focus"));
+    window.setTimeout(resolve, 0);
+  }));
+  await expect(taxonomy.getByRole("combobox", { name: "Taxonomy source" })).toBeDisabled();
+  await chooser.setFiles({ name: "taxdmp.zip", mimeType: "application/zip", buffer: archive });
+  await expect(taxonomy.getByText("Taxonomy data is ready.")).toBeVisible();
+  await taxonomy.getByRole("button", { name: "Run Taxonomy Mapping" }).click();
+  await expect(taxonomy.getByText("Mapped 2 of 2 tips with NCBI Taxonomy.")).toBeVisible();
+  expect(downloads).toBe(0);
 });
 
 test("a retained taxonomy file handle is reused after reload", async ({ page }) => {
