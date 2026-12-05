@@ -131,6 +131,7 @@ import {
   type TaxonomyMapPayload,
   type TaxonomyRank,
   type TaxonomySource,
+  type TaxonomyWorkProgress,
 } from "./types/taxonomy";
 import type { WorkerTreePayload } from "./types/tree";
 import { parseMetadataDate } from "./lib/metadataDates";
@@ -1996,6 +1997,8 @@ interface TaxonomyWorkerResponse {
   message?: string;
   archive?: ArrayBuffer;
   payload?: TaxonomyMapPayload;
+  progress?: TaxonomyWorkProgress;
+  activity?: "resolving";
 }
 
 function taxonomyToken(name: string): string {
@@ -2373,6 +2376,7 @@ export default function App() {
   const [taxonomyLinkedFilePermission, setTaxonomyLinkedFilePermission] = useState<PermissionState | null>(null);
   const [taxonomyArchiveMetadata, setTaxonomyArchiveMetadata] = useState<TaxonomyArchiveMetadata | null>(null);
   const [taxonomyLoading, setTaxonomyLoading] = useState(false);
+  const [taxonomyProgress, setTaxonomyProgress] = useState<TaxonomyWorkProgress | "resolving" | null>(null);
   const [taxonomyStatus, setTaxonomyStatus] = useState("");
   const [taxonomyError, setTaxonomyError] = useState<string | null>(null);
   const [taxonomyMappingWarning, setTaxonomyMappingWarning] = useState("");
@@ -4517,17 +4521,22 @@ export default function App() {
     | { type: "enrich-taxonomy"; source?: TaxonomySource; archive: Blob | ArrayBuffer; tips: Array<{ node: number; name: string }>; existingMap: TaxonomyMapPayload; lowMemoryMode?: boolean; ranks: TaxonomyRank[] }
   ): Promise<TaxonomyWorkerResponse> => {
     return new Promise((resolve, reject) => {
+      setTaxonomyProgress(null);
       const worker = new Worker(new URL("./workers/taxonomyWorker.ts", import.meta.url), { type: "module" });
+      let lastStage: string | undefined;
       const cleanup = (): void => {
         worker.terminate();
+        setTaxonomyProgress(null);
       };
       worker.addEventListener("message", (event: MessageEvent<TaxonomyWorkerResponse>) => {
         const data = event.data;
         if (data.type === "taxonomy-progress") {
           setTaxonomyStatus(data.message ?? "");
-          appendDiagnostic("taxonomy-worker-progress", {
-            message: data.message ?? "",
-          });
+          setTaxonomyProgress(data.progress ?? data.activity ?? null);
+          if (data.message !== lastStage) {
+            lastStage = data.message;
+            appendDiagnostic("taxonomy-worker-progress", { message: data.message ?? "" });
+          }
           return;
         }
         cleanup();
@@ -10090,7 +10099,16 @@ export default function App() {
 
         <PanelSection title="Taxonomy" isOpen={taxonomyOpen} onToggle={() => setTaxonomyOpen(!taxonomyOpen)} tourId="taxonomy">
           <div className="search-controls">
-            {taxonomyStatus ? <p className="status-line">{taxonomyStatus}</p> : null}
+            {taxonomyLoading && taxonomyProgress === "resolving" ? (
+              <div className="loading-progress" aria-hidden="true"><span /></div>
+            ) : null}
+            {taxonomyStatus ? <p className="status-line" role="status">{taxonomyStatus}</p> : null}
+            {taxonomyLoading && taxonomyProgress && taxonomyProgress !== "resolving" ? (
+              <div className="taxonomy-progress">
+                <progress aria-label={taxonomyStatus} value={taxonomyProgress.completed} max={taxonomyProgress.total} />
+                <span aria-hidden="true">{Math.floor(100 * taxonomyProgress.completed / taxonomyProgress.total)}%</span>
+              </div>
+            ) : null}
             <label title="Choose a taxonomy database or import custom taxonomy from metadata rank columns.">
               Taxonomy source
               <select

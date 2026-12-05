@@ -81,7 +81,12 @@ export interface TaxonomyMappingOptions {
   identifierMode?: TaxonomyIdentifierMode;
   rejectEmbeddedBroadRankRuns?: boolean;
   requireContextForGenusFallback?: boolean;
+  onProgress?: TaxonomyMappingProgress;
 }
+
+export type TaxonomyMappingProgress = (
+  phase: "match" | "resolve" | "enrich", completed?: number, total?: number,
+) => void;
 
 type ResolvedTipMapping = {
   node: number;
@@ -557,16 +562,22 @@ export function mapTipsWithContext(
   const requireContextForGenusFallback = options.requireContextForGenusFallback ?? false;
   const targetRankSet = new Set<string>(targetRanks);
   const lineageMemo = new Map<number, CandidateLineage | null>();
-  const candidatesByTip = tips.map((tip) => collectCandidatesForTip(
-    tip,
-    taxonomy,
-    targetRanks,
-    targetRankSet,
-    lineageMemo,
-    enableCollapseFallbacks,
-    requireContextForGenusFallback,
-    identifierMode,
-  ));
+  const report = options.onProgress;
+  const candidatesByTip = tips.map((tip, index) => {
+    if (report && index % 128 === 0) report("match", index, tips.length);
+    return collectCandidatesForTip(
+      tip,
+      taxonomy,
+      targetRanks,
+      targetRankSet,
+      lineageMemo,
+      enableCollapseFallbacks,
+      requireContextForGenusFallback,
+      identifierMode,
+    );
+  });
+  report?.("match", tips.length, tips.length);
+  report?.("resolve");
   const resolved: Array<ResolvedTipMapping | null> = new Array(tips.length).fill(null);
   const trustedResolved = new Array<boolean>(tips.length).fill(false);
 
@@ -743,11 +754,14 @@ export function enrichTaxonomyMapRanks(
   requestedRanks: TaxonomyRank[],
   mappingVersion: number,
   enableCollapseFallbacks = true,
+  report?: TaxonomyMappingProgress,
 ): TaxonomyMapPayload {
   const ranksToResolve = [...new Set(requestedRanks)];
   const targetRankSet = new Set<string>(ranksToResolve);
   const lineageMemo = new Map<number, CandidateLineage | null>();
-  const tipRanks = taxonomyMap.tipRanks.map((tip) => {
+  const total = taxonomyMap.tipRanks.length;
+  const tipRanks = taxonomyMap.tipRanks.map((tip, index) => {
+    if (report && index % 128 === 0) report("enrich", index, total);
     if (!tip.sourceTaxId) {
       return tip;
     }
@@ -783,6 +797,7 @@ export function enrichTaxonomyMapRanks(
       collapseFallbacks,
     };
   });
+  report?.("enrich", total, total);
   return {
     ...taxonomyMap,
     version: mappingVersion,

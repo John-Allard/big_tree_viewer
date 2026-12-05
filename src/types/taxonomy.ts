@@ -64,6 +64,11 @@ export type TaxonomyCollapseRank = TaxonomyRank | "species";
 export type TaxonomySource = "ncbi" | "catalogue-of-life";
 export type TaxonomyIdentifierMode = "scientific-name" | "ncbi-taxid";
 
+export interface TaxonomyWorkProgress {
+  completed: number;
+  total: number;
+}
+
 export interface TaxonomyCollapseFallback {
   label: string;
   rank: string;

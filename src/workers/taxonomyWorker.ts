@@ -11,12 +11,13 @@ import {
   mapTipsWithContext,
   normalizeTaxonomyName,
   taxonomyLookupNames,
+  type TaxonomyMappingProgress,
   type TipTaxonomyRequest,
   TAXONOMY_NAMED_LINEAGE_RANKS,
   TAXONOMY_SPECIES_INDEX_NAME_CLASSES,
   TAXONOMY_SPECIES_INDEX_RANKS,
 } from "../lib/taxonomyNameResolver";
-import { DEFAULT_TAXONOMY_RANKS, type TaxonomyIdentifierMode, type TaxonomyMapPayload, type TaxonomyRank, type TaxonomySource } from "../types/taxonomy";
+import { DEFAULT_TAXONOMY_RANKS, type TaxonomyIdentifierMode, type TaxonomyMapPayload, type TaxonomyRank, type TaxonomySource, type TaxonomyWorkProgress } from "../types/taxonomy";
 
 type TaxonomyWorkerRequest =
   | { type: "download-taxonomy"; source?: TaxonomySource }
@@ -24,7 +25,7 @@ type TaxonomyWorkerRequest =
   | { type: "enrich-taxonomy"; source?: TaxonomySource; archive: Blob | ArrayBuffer; tips: TipTaxonomyRequest[]; existingMap: TaxonomyMapPayload; lowMemoryMode?: boolean; ranks: TaxonomyRank[] };
 
 type TaxonomyWorkerResponse =
-  | { type: "taxonomy-progress"; message: string }
+  | { type: "taxonomy-progress"; message: string; progress?: TaxonomyWorkProgress; activity?: "resolving" }
   | { type: "taxonomy-downloaded"; archive: ArrayBuffer }
   | { type: "taxonomy-mapped"; payload: TaxonomyMapPayload }
   | { type: "taxonomy-error"; message: string };
@@ -58,6 +59,46 @@ function post(message: TaxonomyWorkerResponse, transfer?: Transferable[]): void 
     return;
   }
   self.postMessage(message);
+}
+
+function reportStage(message: string, total?: number): (completed: number) => void {
+  if (total === undefined || !Number.isSafeInteger(total) || total <= 0) {
+    post({ type: "taxonomy-progress", message });
+    return () => {};
+  }
+  post({ type: "taxonomy-progress", message, progress: { completed: 0, total } });
+  let lastCompleted = 0;
+  let lastReport = performance.now();
+  return completed => {
+    if (completed <= lastCompleted || completed > total) return;
+    const now = performance.now();
+    if (lastCompleted !== 0 && completed !== total && now - lastReport < 100) return;
+    lastCompleted = completed;
+    lastReport = now;
+    post({ type: "taxonomy-progress", message, progress: { completed, total } });
+  };
+}
+
+function reportMappingStages(): TaxonomyMappingProgress {
+  const messages = {
+    match: "Matching tip names or IDs...",
+    resolve: "Resolving ambiguities...",
+    enrich: "Adding taxonomy ranks to mapped tips...",
+  };
+  let previous: keyof typeof messages | undefined;
+  let report: ((completed: number) => void) | undefined;
+  return (stage, completed, total) => {
+    if (stage !== previous) {
+      previous = stage;
+      if (stage === "resolve") {
+        report = undefined;
+        post({ type: "taxonomy-progress", message: messages.resolve, activity: "resolving" });
+      } else {
+        report = reportStage(messages[stage], total);
+      }
+    }
+    if (completed !== undefined) report?.(completed);
+  };
 }
 
 function parseNodeLine(line: string, nodes: Map<number, NodeInfo>): void {
@@ -201,6 +242,7 @@ async function parseZipFileLines(
   const targetDescription = typeof targetFile === "string" ? targetFile : "a .txtree file";
   let fileFound = false;
   let fileDone = false;
+  post({ type: "taxonomy-progress", message: progressMessage });
   await new Promise<void>((resolve, reject) => {
     const maybeResolve = (): void => {
       if (fileFound && fileDone) {
@@ -212,7 +254,8 @@ async function parseZipFileLines(
         return;
       }
       fileFound = true;
-      post({ type: "taxonomy-progress", message: progressMessage });
+      const report = reportStage(progressMessage, file.originalSize);
+      let parsedBytes = 0;
       const parseChunk = createLineStreamParser(onLine);
       file.ondata = (error, data, final) => {
         if (error) {
@@ -220,6 +263,8 @@ async function parseZipFileLines(
           return;
         }
         parseChunk(data, final);
+        parsedBytes += data.byteLength;
+        report(parsedBytes);
         if (final) {
           fileDone = true;
           maybeResolve();
@@ -277,11 +322,13 @@ function mapTips(
   lowMemoryMode: boolean,
   identifierMode: TaxonomyIdentifierMode,
   targetRanks: TaxonomyRank[],
+  report: TaxonomyMappingProgress,
 ): TaxonomyMapPayload {
   return {
     ...mapTipsWithContext(tips, taxonomy, targetRanks, TAXONOMY_MAPPING_VERSION, {
       enableCollapseFallbacks: !lowMemoryMode,
       identifierMode,
+      onProgress: report,
     }),
     source: "ncbi",
   };
@@ -302,12 +349,8 @@ async function mapCatalogueOfLifeTextTree(
     "Reading Catalogue of Life TextTree...",
     parser.consumeLine,
   );
-  post({
-    type: "taxonomy-progress",
-    message: `Mapping tree tips against ${parser.parsedLineCount().toLocaleString()} Catalogue of Life records...`,
-  });
   return {
-    ...parser.finish(targetRanks, existingMap),
+    ...parser.finish(targetRanks, existingMap, reportMappingStages()),
     source: "catalogue-of-life",
   };
 }
@@ -354,15 +397,12 @@ self.addEventListener("message", async (event: MessageEvent<TaxonomyWorkerReques
     }
     const canEnrich = request.type === "enrich-taxonomy"
       && request.existingMap.tipRanks.every((tip) => Boolean(tip.sourceTaxId));
+    post({ type: "taxonomy-progress", message: "Preparing taxonomy lookup..." });
     const lookupFilters = canEnrich || identifierMode === "ncbi-taxid"
       ? { speciesNames: new Set<string>(), genera: new Set<string>(), namedTaxa: new Set<string>() }
       : buildLookupFilters(request.tips);
-    post({
-      type: "taxonomy-progress",
-      message: `Preparing taxonomy lookup filters (${lookupFilters.speciesNames.size.toLocaleString()} species names, ${lookupFilters.genera.size.toLocaleString()} genera, ${lookupFilters.namedTaxa.size.toLocaleString()} exact taxa)...`,
-    });
     const taxonomy = await parseArchive(request.archive, lowMemoryMode, lookupFilters, targetRanks);
-    post({ type: "taxonomy-progress", message: "Mapping taxonomy to tree tips..." });
+    const report = reportMappingStages();
     const payload = canEnrich
       ? enrichTaxonomyMapRanks(
         request.existingMap,
@@ -370,8 +410,9 @@ self.addEventListener("message", async (event: MessageEvent<TaxonomyWorkerReques
         targetRanks,
         TAXONOMY_MAPPING_VERSION,
         !lowMemoryMode,
+        report,
       )
-      : mapTips(request.tips, taxonomy, lowMemoryMode, identifierMode, targetRanks);
+      : mapTips(request.tips, taxonomy, lowMemoryMode, identifierMode, targetRanks, report);
     post({ type: "taxonomy-mapped", payload });
   } catch (error) {
     post({

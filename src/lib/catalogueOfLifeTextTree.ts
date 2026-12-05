@@ -10,6 +10,7 @@ import {
   taxonomyLookupNames,
   TAXONOMY_NAMED_LINEAGE_RANKS,
   type ParsedTaxonomyForMapping,
+  type TaxonomyMappingProgress,
   type TipTaxonomyRequest,
 } from "./taxonomyNameResolver";
 import { DEFAULT_TAXONOMY_RANKS, type TaxonomyMapPayload, type TaxonomyRank } from "../types/taxonomy";
@@ -25,7 +26,7 @@ interface LineageEntry {
 
 export interface CatalogueOfLifeTextTreeParser {
   consumeLine: (line: string) => void;
-  finish: (targetRanks?: TaxonomyRank[], existingMap?: TaxonomyMapPayload) => TaxonomyMapPayload;
+  finish: (targetRanks?: TaxonomyRank[], existingMap?: TaxonomyMapPayload, report?: TaxonomyMappingProgress) => TaxonomyMapPayload;
   parsedLineCount: () => number;
 }
 
@@ -240,6 +241,7 @@ export function createCatalogueOfLifeTextTreeParser(
     finish(
       targetRanks: TaxonomyRank[] = [...DEFAULT_TAXONOMY_RANKS],
       existingMap?: TaxonomyMapPayload,
+      report?: TaxonomyMappingProgress,
     ): TaxonomyMapPayload {
       const taxonomy: ParsedTaxonomyForMapping = {
         nodes,
@@ -257,12 +259,14 @@ export function createCatalogueOfLifeTextTreeParser(
           targetRanks,
           COL_MAPPING_VERSION,
           !lowMemoryMode,
+          report,
         );
       }
       return mapTipsWithContext(tips, taxonomy, targetRanks, COL_MAPPING_VERSION, {
         enableCollapseFallbacks: !lowMemoryMode,
         rejectEmbeddedBroadRankRuns: true,
         requireContextForGenusFallback: true,
+        onProgress: report,
       });
     },
     parsedLineCount(): number {

@@ -1874,12 +1874,17 @@ button.secondary {
   color: #92400e;
 }
 
-.loading-progress {
-  position: relative;
+.loading-progress,
+.metadata-load-progress,
+.taxonomy-progress progress {
   height: 0.42rem;
   overflow: hidden;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.22);
+}
+
+.loading-progress {
+  position: relative;
 }
 
 .loading-progress span {
@@ -1890,6 +1895,13 @@ button.secondary {
   border-radius: inherit;
   background: linear-gradient(90deg, rgba(37, 99, 235, 0.18), rgba(37, 99, 235, 0.82), rgba(20, 184, 166, 0.72));
   animation: loading-progress-slide 1.15s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-progress span {
+    left: 31%;
+    animation: none;
+  }
 }
 
 .viewer-loading-overlay {
@@ -1910,26 +1922,33 @@ button.secondary {
   transform: translateX(-50%);
 }
 
-.metadata-load-progress {
+.metadata-load-progress,
+.taxonomy-progress progress {
   width: 100%;
-  height: 0.42rem;
-  overflow: hidden;
   border: 0;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.22);
+}
+
+.metadata-load-progress::-webkit-progress-bar,
+.taxonomy-progress progress::-webkit-progress-bar {
+  border-radius: inherit;
 }
 
 .metadata-load-progress::-webkit-progress-bar {
-  border-radius: inherit;
   background: rgba(148, 163, 184, 0.22);
 }
 
-.metadata-load-progress::-webkit-progress-value {
+.taxonomy-progress progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.metadata-load-progress::-webkit-progress-value,
+.taxonomy-progress progress::-webkit-progress-value {
   border-radius: inherit;
   background: linear-gradient(90deg, #2563eb, #14b8a6);
 }
 
-.metadata-load-progress::-moz-progress-bar {
+.metadata-load-progress::-moz-progress-bar,
+.taxonomy-progress progress::-moz-progress-bar {
   border-radius: inherit;
   background: linear-gradient(90deg, #2563eb, #14b8a6);
 }
@@ -2737,6 +2756,26 @@ button.secondary {
 
 .status-line {
   color: #334155;
+}
+
+.taxonomy-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #475569;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.taxonomy-progress progress {
+  appearance: none;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.taxonomy-progress span {
+  width: 3em;
+  text-align: right;
 }
 
 .status-warning {
