@@ -9,12 +9,12 @@ const make = (name: string, placement: "inside" | "outside" = "outside"): Custom
   id: name, node: tree.names.indexOf(name), label: name, color: "#2b8cbe", placement, enabled: true,
 });
 
-test("adjacent clades share a lane while nested clades stay separate", () => {
+test("non-overlapping clades may share a lane while nested clades stay inside their ancestors", () => {
   const result = resolveCladeRibbons([make("ABC"), make("AB"), make("DE")], tree, tree.leafNodes);
   expect(result.outside).toBe(2);
   expect(result.inside).toBe(0);
   expect(result.ranges.map(range => [range.id, range.start, range.end, range.lane])).toEqual([
-    ["ABC", 0, 3, 0], ["AB", 0, 2, 1], ["DE", 3, 5, 0],
+    ["ABC", 0, 3, 1], ["AB", 0, 2, 0], ["DE", 3, 5, 0],
   ]);
 });
 

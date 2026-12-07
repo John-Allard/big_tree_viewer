@@ -94,8 +94,8 @@ test("iphone safari completes taxonomy mapping and keeps the viewer alive", asyn
   expect(Number(state.rectDebug?.taxonomyConnectorSegmentCount ?? 0)).toBeGreaterThan(0);
 });
 
-test("iphone safari taxonomy long press opens an actionable menu without page selection", async ({ page, browserName }) => {
-  test.skip(browserName !== "webkit", "Safari-focused coverage only runs on WebKit.");
+test("iphone safari taxonomy long press opens an actionable menu without page selection", async ({ page, browserName, hasTouch }) => {
+  test.skip(browserName !== "webkit" || !hasTouch, "The long-press check requires a touch-enabled WebKit device.");
 
   await page.goto("/");
   await waitForViewerReady(page);

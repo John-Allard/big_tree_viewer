@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("radial arcs do not grow counterclockwise miter spurs", async ({ page }, testInfo) => {
+test("radial arcs do not grow counterclockwise miter spurs", async ({ page, browserName }, testInfo) => {
   await page.goto("/?btv_newick=(A:1,B:1);&btv_view=radial");
   const result = await page.evaluate(async () => {
     const moduleUrl = "/src/components/treeCanvasUtils.ts";
@@ -90,8 +90,8 @@ test("radial arcs do not grow counterclockwise miter spurs", async ({ page }, te
   });
   await page.locator("#junction-evidence").screenshot({ path: testInfo.outputPath("arc-join-comparison.png") });
   expect(result.samples).toBe(240);
-  // Negative control: the same coordinates with the old join must reproduce it.
-  expect(result.oldSpurInk).toBeGreaterThan(500);
+  // The old join's Chromium rasterization reproduces the original spur.
+  if (browserName === "chromium") expect(result.oldSpurInk).toBeGreaterThan(500);
   expect(result.failures).toEqual([]);
 });
 

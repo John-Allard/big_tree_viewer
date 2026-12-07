@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const newick = "((Homo_sapiens:1,Homo_neanderthalensis:1):1,(Mus_musculus:1,Mus_spretus:1):1)Root;";
 
 for (const width of [1100, 390]) {
-  for (const title of ["Tip labels", "Scale labels", "Taxonomy overlays", "Cladogram"]) {
+  for (const title of ["Tip labels", "Scale bars", "Taxonomy overlays", "Cladogram"]) {
     test(`${title} details scroll with the sidebar at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(`/?btv_newick=${encodeURIComponent(newick)}&btv_view=rectangular`);

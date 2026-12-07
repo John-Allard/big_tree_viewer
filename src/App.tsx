@@ -4409,10 +4409,12 @@ export default function App() {
   }, []);
 
   const handleWorkerMessage = useCallback((event: MessageEvent<WorkerResponse>): void => {
+    if (event.currentTarget !== workerRef.current) return;
     handleParseResponse(event.data);
   }, [handleParseResponse]);
 
   const handleWorkerError = useCallback((event: ErrorEvent): void => {
+    if (event.currentTarget !== workerRef.current) return;
     const rejectParse = pendingTreeParseRejecterRef.current;
     pendingTreeParseResolverRef.current = null;
     pendingTreeParseRejecterRef.current = null;
@@ -4429,7 +4431,8 @@ export default function App() {
     rejectParse?.(new Error(event.message || "Tree worker failed."));
   }, []);
 
-  const handleWorkerMessageError = useCallback((): void => {
+  const handleWorkerMessageError = useCallback((event: MessageEvent): void => {
+    if (event.currentTarget !== workerRef.current) return;
     const rejectParse = pendingTreeParseRejecterRef.current;
     pendingTreeParseResolverRef.current = null;
     pendingTreeParseRejecterRef.current = null;
@@ -7561,7 +7564,7 @@ export default function App() {
     }
   }, [activateTaxonomyArchiveFile, taxonomySource]);
 
-  const reconnectTaxonomyArchiveFile = useCallback(async (): Promise<void> => {
+  const loadSavedTaxonomyArchiveFile = useCallback(async (): Promise<void> => {
     setTaxonomyError(null);
     setTaxonomyLoading(true);
     try {
@@ -7569,7 +7572,7 @@ export default function App() {
       if (!file) {
         setTaxonomyArchiveFileName("");
         setTaxonomyLinkedFilePermission(null);
-        throw new Error("Permission to read the linked taxonomy file was not granted. You can select the same file again instead.");
+        throw new Error("Big Tree Viewer could not access the saved taxonomy file. Choose the file again or download the latest taxonomy.");
       }
       useTaxonomyArchiveForSession(taxonomySource, file);
       setTaxonomyCached(true);
@@ -8677,6 +8680,8 @@ export default function App() {
   const hasTaxonomyMappingAction = !customTaxonomySelected && Boolean(
     taxonomyMappingActionPending || selectedSourceTaxonomyLoaded || canLoadSelectedCachedTaxonomyMapping || taxonomyCached,
   );
+  const hasSavedTaxonomyFileToLoad = taxonomyCached === false && Boolean(taxonomyArchiveFileName)
+    && taxonomyLinkedFilePermission !== "granted";
   const taxonomyFeedback = (
     <>
       {taxonomyLoading && taxonomyProgress === "resolving" ? (
@@ -10229,49 +10234,43 @@ export default function App() {
               <p className="status-line">
                 {taxonomySource === "ncbi" ? "Taxonomy data is ready." : "Catalogue of Life data is ready."}
               </p>
-            ) : (
+            ) : hasSavedTaxonomyFileToLoad ? null : (
               <>
-                {taxonomyArchiveFileName && taxonomyLinkedFilePermission !== "granted" ? (
-                  <>
-                    <p className="status-line">Reconnect {taxonomyArchiveFileName} to use taxonomy mapping.</p>
-                    <div className="button-row">
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={taxonomyLoading}
-                        onClick={() => void reconnectTaxonomyArchiveFile()}
-                      >
-                        Reconnect File
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="button-row">
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={taxonomyLoading}
-                        title={`Download the ${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} archive from its official source and choose where to save it.`}
-                        onClick={() => void downloadTaxonomy()}
-                      >
-                        Download Taxonomy
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      className="text-link-button"
-                      disabled={taxonomyLoading}
-                      onClick={() => void chooseTaxonomyArchiveFile()}
-                    >
-                      {taxonomySource === "ncbi"
-                        ? "Already have taxdmp.zip? Choose it"
-                        : "Already have a TextTree ZIP? Choose it"}
-                    </button>
-                  </>
-                )}
+                <div className="button-row">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={taxonomyLoading}
+                    title={`Download the ${TAXONOMY_SOURCE_CONFIG[taxonomySource].label} archive from its official source and choose where to save it.`}
+                    onClick={() => void downloadTaxonomy()}
+                  >
+                    Download Taxonomy
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="text-link-button"
+                  disabled={taxonomyLoading}
+                  onClick={() => void chooseTaxonomyArchiveFile()}
+                >
+                  {taxonomySource === "ncbi"
+                    ? "Already have taxdmp.zip? Choose it"
+                    : "Already have a TextTree ZIP? Choose it"}
+                </button>
               </>
             )}
+            {hasSavedTaxonomyFileToLoad ? (
+              <>
+                <p className="status-line">Saved file: {taxonomyArchiveFileName}</p>
+                <div className="button-row">
+                  <button type="button" className="secondary" disabled={taxonomyLoading}
+                    title="Allow Big Tree Viewer to read the taxonomy file you selected earlier."
+                    onClick={() => void loadSavedTaxonomyArchiveFile()}>
+                    Load Saved Taxonomy File
+                  </button>
+                </div>
+              </>
+            ) : null}
             {hasTaxonomyMappingAction ? (
               <div className="taxonomy-mapping-action">
                 {taxonomyMappingActionPending ? (
@@ -10310,7 +10309,7 @@ export default function App() {
               </div>
             ) : null}
             {hasTaxonomyMappingAction && !taxonomyMappingActionPending ? taxonomyFeedback : null}
-            {taxonomyCached ? (
+            {taxonomyCached || hasSavedTaxonomyFileToLoad ? (
               <div className="taxonomy-archive-actions">
                 <button type="button" className="text-link-button" disabled={taxonomyLoading}
                   onClick={() => void chooseTaxonomyArchiveFile()}>

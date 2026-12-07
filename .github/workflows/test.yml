@@ -19,14 +19,27 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox
 
       - name: Test desktop agent connection launcher
         run: npm run test:agent-connect
 
-      - name: Run end-to-end tests
+      - name: Run Chromium end-to-end tests
         run: npm run test:e2e
+
+      - name: Run Firefox browser checks
+        if: ${{ !cancelled() }}
+        run: >-
+          npm run test:e2e:firefox --
+          tests/tree-loading.spec.ts
+          tests/input-formats.spec.ts
+          tests/session-files.spec.ts
+          tests/radial-junction-pixels.spec.ts
+          tests/taxonomy-storage.spec.ts
+          tests/taxonomy-progress.spec.ts
+          tests/metadata-workflows.spec.ts
+          tests/catalogue-of-life-texttree.spec.ts
 
       - name: Build
         run: npm run build

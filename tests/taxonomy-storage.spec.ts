@@ -160,7 +160,7 @@ test("fallback taxonomy picker accepts a selection after focus returns and maps 
   await chooser.setFiles({ name: "taxdmp.zip", mimeType: "application/zip", buffer: archive });
   await expect(taxonomy.getByText("Taxonomy data is ready.")).toBeVisible();
   await taxonomy.getByRole("button", { name: "Run Taxonomy Mapping" }).click();
-  await expect(taxonomy.getByText("Mapped 2 of 2 tips with NCBI Taxonomy.")).toBeVisible();
+  await expect(taxonomy.getByRole("status")).toHaveText(/^Mapped 2 of 2 tips with NCBI Taxonomy(?: in low-memory mobile mode)?\.$/);
   expect(downloads).toBe(0);
 });
 
@@ -196,6 +196,78 @@ test("a retained taxonomy file handle is reused after reload", async ({ page }) 
   expect(downloadRequested).toBe(false);
   expect(await browserCacheContainsArchive(page)).toBe(false);
 });
+
+for (const source of [
+  { id: "ncbi", url: taxonomyUrl, file: "taxdmp.zip", ready: "Taxonomy data is ready." },
+  { id: "catalogue-of-life", url: "https://download.checklistbank.org/col/latest_txtree.zip",
+    file: "catalogue-of-life-texttree.zip", ready: "Catalogue of Life data is ready." },
+] as const) {
+  for (const action of ["load saved file", "choose replacement", "download replacement"] as const) {
+    test(`${source.id} can ${action} when a saved taxonomy file is awaiting permission`, async ({ page }) => {
+      const savedFile = `saved-${source.file}`;
+      let downloads = 0;
+      await page.route(source.url, route => {
+        downloads += 1;
+        return route.fulfill({ contentType: "application/zip", body: Buffer.from("replacement archive") });
+      });
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "showOpenFilePicker", { configurable: true, value: undefined });
+        Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined });
+        let permission: PermissionState = "prompt";
+        Object.defineProperties(FileSystemFileHandle.prototype, {
+          queryPermission: { configurable: true, value: async () => permission },
+          requestPermission: { configurable: true, value: async () => (permission = "granted") },
+        });
+      });
+      await page.goto(`/?${new URLSearchParams({ btv_newick: "(Demo_alba:1,Demo_rubra:1);" })}`);
+      test.skip(!(await page.evaluate(() => typeof navigator.storage?.getDirectory === "function")),
+        "This saved-file fixture needs origin-private file handles.");
+      await page.evaluate(async ({ id, name }) => {
+        const modulePath = "/src/lib/taxonomyCache.ts";
+        const { linkTaxonomyArchiveFile } = await import(modulePath);
+        const root = await navigator.storage.getDirectory();
+        const handle = await root.getFileHandle(name, { create: true });
+        await linkTaxonomyArchiveFile(id, handle);
+      }, { id: source.id, name: savedFile });
+      await page.reload();
+      const taxonomy = page.locator('[data-tour="taxonomy"]');
+      const toggle = taxonomy.locator(".section-toggle");
+      if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+      await taxonomy.getByRole("combobox", { name: "Taxonomy source" }).selectOption(source.id);
+
+      const loadSaved = taxonomy.getByRole("button", { name: "Load Saved Taxonomy File", exact: true });
+      const chooseDifferent = taxonomy.getByRole("button", { name: "Choose a different taxonomy file", exact: true });
+      const downloadLatest = taxonomy.getByRole("button", { name: "Download latest taxonomy", exact: true });
+      await expect(taxonomy.getByText(`Saved file: ${savedFile}`, { exact: true })).toBeVisible();
+      await expect(loadSaved).toBeEnabled();
+      await expect(chooseDifferent).toBeEnabled();
+      await expect(downloadLatest).toBeEnabled();
+      expect(downloads).toBe(0);
+
+      if (action === "load saved file") {
+        await loadSaved.click();
+        await expect(taxonomy.getByRole("status")).toHaveText(`Using taxonomy file ${savedFile}.`);
+      } else if (action === "choose replacement") {
+        const chooser = page.waitForEvent("filechooser");
+        await chooseDifferent.click();
+        await (await chooser).setFiles({
+          name: `new-${source.file}`, mimeType: "application/zip", buffer: Buffer.from("selected archive"),
+        });
+        await expect(taxonomy.getByRole("status")).toContainText(`Using taxonomy file new-${source.file}`);
+      } else {
+        const download = page.waitForEvent("download");
+        await downloadLatest.click();
+        await expect(taxonomy.getByRole("status")).toContainText(`Downloaded ${source.file}`);
+        expect((await download).suggestedFilename()).toBe(source.file);
+      }
+
+      await expect(loadSaved).toHaveCount(0);
+      await expect(taxonomy.getByText(source.ready, { exact: true })).toBeVisible();
+      await expect(taxonomy.getByRole("button", { name: "Run Taxonomy Mapping", exact: true })).toBeEnabled();
+      expect(downloads).toBe(action === "download replacement" ? 1 : 0);
+    });
+  }
+}
 
 test("explicit fallback download saves a file without creating a hidden archive copy", async ({ page }) => {
   let downloadRequests = 0;
